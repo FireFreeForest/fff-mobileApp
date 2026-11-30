@@ -15,7 +15,9 @@ import 'package:firefreeforest/features/auth/login_screen.dart';
 import 'package:firefreeforest/features/history/event_detail_sheet.dart';
 import 'package:firefreeforest/features/nodes/node_detail_screen.dart';
 import 'package:firefreeforest/features/shell/app_shell.dart';
+import 'package:firefreeforest/features/status/status_screen.dart';
 import 'package:firefreeforest/models/assistant.dart';
+import 'package:firefreeforest/models/command.dart';
 import 'package:firefreeforest/models/device.dart';
 import 'package:firefreeforest/models/device_status.dart';
 import 'package:firefreeforest/models/event.dart';
@@ -448,29 +450,30 @@ void main() {
     );
   });
 
-  group('Narrow screen (320x568 @ 1.25x textScale) layout stress tests', () {
-    Future<void> pumpNarrow(
-      WidgetTester tester,
-      Widget child, {
-      ThemeData? theme,
-    }) async {
-      tester.view.physicalSize = const Size(320, 568);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.reset);
+  Future<void> pumpNarrow(
+    WidgetTester tester,
+    Widget child, {
+    ThemeData? theme,
+  }) async {
+    tester.view.physicalSize = const Size(320, 568);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
 
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: theme ?? AppTheme.light(),
-          builder: (context, widget) => MediaQuery(
-            data: MediaQuery.of(context).copyWith(
-              textScaler: const TextScaler.linear(1.25),
-            ),
-            child: widget!,
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: theme ?? AppTheme.light(),
+        builder: (context, widget) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            textScaler: const TextScaler.linear(1.25),
           ),
-          home: child,
+          child: widget!,
         ),
-      );
-    }
+        home: child,
+      ),
+    );
+  }
+
+  group('Narrow screen (320x568 @ 1.25x textScale) layout stress tests', () {
 
     testWidgets('AppShell 5-tab bar renders without overflow on 320px @ 1.25x', (
       tester,
@@ -963,6 +966,188 @@ void main() {
 
         expect(find.text('Pos Sebangau BARU'), findsOneWidget);
         expect(find.text('Pos Sebangau LAMA'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'StatusScreen interactive map controls, search, legend, node carousel, and telemetry fit 320px @ 1.25x without overflow',
+      (tester) async {
+        final deviceRepo = _MockDeviceRepo();
+        final commandRepo = _MockCommandRepo();
+        final realtime = _FakeRealtimeService();
+        final now = DateTime.now().toUtc();
+
+        final statuses = [
+          DeviceStatus(
+            device: Device(
+              id: 'u1',
+              deviceId: 'FFF-01',
+              name: 'Pos Sebangau',
+              locationName: 'Sebangau',
+              status: DeviceConnection.online,
+              latitude: -2.31,
+              longitude: 113.92,
+              firmwareVersion: '1.2.3',
+              lastSeenAt: now,
+            ),
+            connection: DeviceConnection.online,
+            riskLevel: RiskLevel.bahaya,
+            lastSeenAt: now,
+            environment: TelemetryEnvironment(
+              id: 1,
+              deviceId: 'u1',
+              temperature: 37.5,
+              humidity: 42,
+              soilMoisture: 840,
+              receivedAt: now,
+            ),
+            fire: TelemetryFire(
+              id: 2,
+              deviceId: 'u1',
+              smokeLevel: 780,
+              flameDetected: true,
+              pump: true,
+              buzzer: true,
+              receivedAt: now,
+            ),
+            deviceTelemetry: TelemetryDevice(
+              id: 3,
+              deviceId: 'u1',
+              firmwareVersion: '1.2.3',
+              wifiRssi: -71,
+              batteryVoltage: 3.45,
+              batteryPercentage: 15,
+              receivedAt: now,
+            ),
+          ),
+          DeviceStatus(
+            device: Device(
+              id: 'u2',
+              deviceId: 'FFF-02',
+              name: 'Pos Katingan',
+              locationName: 'Katingan',
+              status: DeviceConnection.online,
+              latitude: -1.9,
+              longitude: 113.4,
+              firmwareVersion: '1.2.3',
+              lastSeenAt: now,
+            ),
+            connection: DeviceConnection.online,
+            riskLevel: RiskLevel.normal,
+            lastSeenAt: now,
+          ),
+          DeviceStatus(
+            device: Device(
+              id: 'u3',
+              deviceId: 'FFF-03',
+              name: 'Pos Tanpa GPS',
+              locationName: 'Gudang',
+              status: DeviceConnection.offline,
+              firmwareVersion: '1.0.0',
+              lastSeenAt: now,
+            ),
+            connection: DeviceConnection.offline,
+            riskLevel: RiskLevel.unknown,
+            lastSeenAt: now,
+          ),
+        ];
+
+        when(() => deviceRepo.listStatuses()).thenAnswer((_) async => statuses);
+        when(() => commandRepo.requestTelemetryRefresh(deviceId: 'FFF-01'))
+            .thenAnswer(
+              (_) async => const Command(
+                id: 'cmd-1',
+                commandId: 'CMD-MAP-1',
+                deviceId: 'u1',
+                action: 'GET_ALL_TELEMETRY',
+                payload: {},
+                status: CommandStatus.success,
+                origin: 'manual',
+              ),
+            );
+
+        await pumpNarrow(
+          tester,
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider<AuthController>.value(
+                value: _FakeAuthController(),
+              ),
+              Provider<DeviceRepository>.value(value: deviceRepo),
+              Provider<CommandRepository>.value(value: commandRepo),
+              Provider<RealtimeService>.value(value: realtime),
+            ],
+            child: const StatusScreen(),
+          ),
+          theme: AppTheme.dark(),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('3 node · 2 online'), findsOneWidget);
+        expect(find.text('Tanpa GPS'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        // Toggle legend expand
+        await tester.tap(find.text('Legenda'));
+        await tester.pumpAndSettle();
+        expect(find.text('Darurat'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        // Toggle inline search and filter down to FFF-02
+        await tester.tap(find.byTooltip('Cari node'));
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(TextField), 'Katingan');
+        await tester.pumpAndSettle();
+        expect(find.text('1 node · 1 online'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        // Clear search back to all 3 nodes
+        await tester.tap(find.byTooltip('Hapus pencarian'));
+        await tester.pumpAndSettle();
+        expect(find.text('3 node · 2 online'), findsOneWidget);
+
+        // Exercise floating map controls
+        await tester.tap(find.byTooltip('Perbesar peta'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Tampilkan atau sembunyikan label node'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Ubah mode warna peta'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Pusatkan peta'));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+
+        // Drag sheet up and select FFF-01 -> verify SelectedNodePanel with badges, carousel, & actions
+        await tester.drag(
+          find.text('3 node · 2 online'),
+          const Offset(0, -240),
+        );
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('FFF-01').last);
+        await tester.tap(find.text('FFF-01').last);
+        await tester.pumpAndSettle();
+
+        expect(find.text('NODE TERPILIH'), findsOneWidget);
+        expect(find.text('1/3'), findsOneWidget);
+        expect(find.text('Api aktif'), findsOneWidget);
+        expect(find.text('Pompa ON'), findsOneWidget);
+        expect(find.text('Baterai lemah'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        // Trigger Tarik telemetri directly from map panel
+        await tester.ensureVisible(find.text('Tarik telemetri'));
+        await tester.tap(find.text('Tarik telemetri'));
+        await tester.pumpAndSettle();
+        verify(
+          () => commandRepo.requestTelemetryRefresh(deviceId: 'FFF-01'),
+        ).called(1);
+
+        // Cycle to next node via carousel chevron
+        await tester.ensureVisible(find.byTooltip('Node berikutnya'));
+        await tester.tap(find.byTooltip('Node berikutnya'));
+        await tester.pumpAndSettle();
+        expect(find.text('2/3'), findsOneWidget);
+        expect(tester.takeException(), isNull);
       },
     );
   });
