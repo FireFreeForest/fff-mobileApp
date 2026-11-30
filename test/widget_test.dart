@@ -394,7 +394,7 @@ void main() {
     expect(error.message, 'Email atau kata sandi salah.');
   });
 
-  testWidgets('login screen validates and shows login errors', (tester) async {
+  testWidgets('login screen shows demo badge, prefills credentials, clears to validate, and shows login errors', (tester) async {
     final auth = FakeAuthController();
     final apiClient = ApiClient(
       baseUrl: 'http://localhost:8080',
@@ -418,24 +418,45 @@ void main() {
         child: const MaterialApp(home: LoginScreen()),
       ),
     );
+    await tester.pumpAndSettle();
 
     expect(find.text('Masuk ke pusat pemantauan'), findsOneWidget);
+    expect(find.text('DEMO VERSION · OPEN'), findsOneWidget);
+    expect(find.text('Akses Demo Terbuka (Sementara)'), findsOneWidget);
+    expect(find.text('Akun demo aktif'), findsOneWidget);
     expect(find.text('Email'), findsOneWidget);
     expect(find.text('Kata sandi'), findsOneWidget);
     expect(find.text('Server'), findsOneWidget);
     expect(find.text('localhost:8080'), findsOneWidget);
 
+    // Pre-filled demo credentials can be inspected via Lihat kredensial
+    await tester.tap(find.text('Lihat kredensial'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('administrator@firefreeforest.web.id'),
+      findsNWidgets(2),
+    );
+    expect(find.text('FFFH@ndal76'), findsNWidgets(2));
+
+    // Clear form via interactive chip and validate required errors
+    await tester.tap(find.text('Kosongkan form'));
+    await tester.pumpAndSettle();
+    expect(find.text('Menunggu input'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('Masuk'));
     await tester.tap(find.text('Masuk'));
     await tester.pumpAndSettle();
 
     expect(find.text('Email wajib diisi.'), findsOneWidget);
     expect(find.text('Kata sandi wajib diisi.'), findsOneWidget);
 
-    await tester.enterText(
-      find.byType(TextFormField).first,
-      'operator@example.com',
-    );
-    await tester.enterText(find.byType(TextFormField).last, 'password123');
+    // Re-fill via interactive chip and submit against fake auth to verify error banner
+    await tester.ensureVisible(find.text('Isi akun demo'));
+    await tester.tap(find.text('Isi akun demo'));
+    await tester.pumpAndSettle();
+    expect(find.text('Akun demo aktif'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('Masuk'));
     await tester.tap(find.text('Masuk'));
     await tester.pumpAndSettle();
 

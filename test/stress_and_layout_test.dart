@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:firefreeforest/core/network/api_client.dart';
 import 'package:firefreeforest/core/network/api_exception.dart';
+import 'package:firefreeforest/core/storage/app_settings_store.dart';
 import 'package:firefreeforest/core/storage/secure_token_store.dart';
 import 'package:firefreeforest/core/theme/app_theme.dart';
 import 'package:firefreeforest/data/assistant_repository.dart';
@@ -10,6 +11,7 @@ import 'package:firefreeforest/data/command_repository.dart';
 import 'package:firefreeforest/data/device_repository.dart';
 import 'package:firefreeforest/data/event_repository.dart';
 import 'package:firefreeforest/features/assistant/assistant_screen.dart';
+import 'package:firefreeforest/features/auth/login_screen.dart';
 import 'package:firefreeforest/features/history/event_detail_sheet.dart';
 import 'package:firefreeforest/features/nodes/node_detail_screen.dart';
 import 'package:firefreeforest/features/shell/app_shell.dart';
@@ -700,6 +702,44 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('Preset server'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'LoginScreen demo banner & expanded credentials fit 320px @ 1.25x without overflow',
+      (tester) async {
+        final apiClient = ApiClient(
+          baseUrl: 'https://api.firefreeforest.web.id',
+          tokenStore: _MockTokenStore(),
+        );
+        await pumpNarrow(
+          tester,
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider<AuthController>.value(
+                value: _FakeAuthController(),
+              ),
+              Provider<ApiClient>.value(value: apiClient),
+              Provider<RealtimeService>.value(value: _FakeRealtimeService()),
+              Provider<AppSettingsStore>(create: (_) => AppSettingsStore()),
+            ],
+            child: const LoginScreen(),
+          ),
+          theme: AppTheme.dark(),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('DEMO VERSION · OPEN'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        await tester.ensureVisible(find.text('Lihat kredensial'));
+        await tester.tap(find.text('Lihat kredensial'));
+        await tester.pumpAndSettle();
+        expect(
+          find.text('administrator@firefreeforest.web.id'),
+          findsNWidgets(2),
+        );
         expect(tester.takeException(), isNull);
       },
     );

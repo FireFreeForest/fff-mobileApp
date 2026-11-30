@@ -24,6 +24,28 @@ class AppConfig {
     defaultValue: true,
   );
 
+  /// Temporary open-demo credentials so evaluators can test the app directly.
+  /// Disable at build time via `--dart-define=DEMO_MODE=false`.
+  static const bool demoModeEnabled = bool.fromEnvironment(
+    'DEMO_MODE',
+    defaultValue: true,
+  );
+
+  static const String demoEmail = String.fromEnvironment(
+    'DEMO_EMAIL',
+    defaultValue: 'administrator@firefreeforest.web.id',
+  );
+
+  static const String demoPassword = String.fromEnvironment(
+    'DEMO_PASSWORD',
+    defaultValue: 'FFFH@ndal76',
+  );
+
+  static bool get hasDemoCredentials =>
+      demoModeEnabled &&
+      demoEmail.trim().isNotEmpty &&
+      demoPassword.isNotEmpty;
+
   static const int smokeThresholdAdc = 500;
   static const int smokeMaxAdc = 1024;
 
