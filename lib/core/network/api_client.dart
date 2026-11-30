@@ -55,38 +55,135 @@ class ApiClient {
     return _decodeObject(response);
   }
 
+  Future<dynamic> getAnyJson(
+    String path, {
+    Map<String, String>? query,
+    bool authenticated = true,
+  }) async {
+    final response = await _send(
+      'GET',
+      path,
+      query: query,
+      authenticated: authenticated,
+    );
+    final raw = response.body.trim();
+    if (raw.isEmpty) return null;
+    try {
+      return jsonDecode(raw);
+    } catch (_) {
+      throw const ApiException(
+        'Respons server tidak dapat dibaca.',
+        code: 'invalid_response',
+      );
+    }
+  }
+
+  Future<http.StreamedResponse> sendStream(
+    String method,
+    String path, {
+    Map<String, String>? query,
+    Map<String, dynamic>? body,
+    bool authenticated = true,
+    Duration timeout = const Duration(seconds: 90),
+  }) async {
+    final uri = _buildUri(path, query);
+    var token = authenticated ? await _tokenStore.readAccessToken() : null;
+    var response = await _rawStream(
+      method,
+      uri,
+      body: body,
+      token: token,
+      timeout: timeout,
+    );
+
+    if (authenticated && response.statusCode == 401 && !_isAuthPath(path)) {
+      await response.stream.drain<void>();
+      final refreshed = await _refreshAccessToken();
+      if (refreshed) {
+        token = await _tokenStore.readAccessToken();
+        response = await _rawStream(
+          method,
+          uri,
+          body: body,
+          token: token,
+          timeout: timeout,
+        );
+        if (response.statusCode == 401) {
+          await response.stream.drain<void>();
+          await _tokenStore.clear();
+          onUnauthorized?.call();
+          throw const ApiException(
+            'Sesi berakhir. Silakan masuk kembali.',
+            code: 'unauthorized',
+            statusCode: 401,
+          );
+        }
+      } else {
+        await _tokenStore.clear();
+        onUnauthorized?.call();
+        throw const ApiException(
+          'Sesi berakhir. Silakan masuk kembali.',
+          code: 'unauthorized',
+          statusCode: 401,
+        );
+      }
+    }
+
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      return response;
+    }
+
+    final errorBytes = await response.stream.toBytes();
+    final errorBody = utf8.decode(errorBytes, allowMalformed: true);
+    throw _toExceptionFromParts(
+      response.statusCode,
+      response.headers,
+      errorBody,
+    );
+  }
+
   Future<Map<String, dynamic>> postJson(
     String path, {
+    Map<String, String>? query,
     Map<String, dynamic>? body,
     bool authenticated = true,
     String? idempotencyKey,
+    Duration timeout = const Duration(seconds: 25),
   }) async {
     final response = await _send(
       'POST',
       path,
+      query: query,
       body: body,
       authenticated: authenticated,
       idempotencyKey: idempotencyKey,
+      timeout: timeout,
     );
     return _decodeObject(response);
   }
 
   Future<Map<String, dynamic>> patchJson(
     String path, {
+    Map<String, String>? query,
     Map<String, dynamic>? body,
     bool authenticated = true,
   }) async {
     final response = await _send(
       'PATCH',
       path,
+      query: query,
       body: body,
       authenticated: authenticated,
     );
     return _decodeObject(response);
   }
 
-  Future<void> delete(String path, {bool authenticated = true}) async {
-    await _send('DELETE', path, authenticated: authenticated);
+  Future<void> delete(
+    String path, {
+    Map<String, String>? query,
+    bool authenticated = true,
+  }) async {
+    await _send('DELETE', path, query: query, authenticated: authenticated);
   }
 
   Future<http.Response> _send(
@@ -96,6 +193,7 @@ class ApiClient {
     Map<String, dynamic>? body,
     bool authenticated = true,
     String? idempotencyKey,
+    Duration timeout = const Duration(seconds: 25),
   }) async {
     final uri = _buildUri(path, query);
     var token = authenticated ? await _tokenStore.readAccessToken() : null;
@@ -105,6 +203,7 @@ class ApiClient {
       body: body,
       token: token,
       idempotencyKey: idempotencyKey,
+      timeout: timeout,
     );
 
     if (authenticated && response.statusCode == 401 && !_isAuthPath(path)) {
@@ -117,6 +216,7 @@ class ApiClient {
           body: body,
           token: token,
           idempotencyKey: idempotencyKey,
+          timeout: timeout,
         );
 
         if (response.statusCode == 401) {
@@ -152,6 +252,7 @@ class ApiClient {
     Map<String, dynamic>? body,
     String? token,
     String? idempotencyKey,
+    Duration timeout = const Duration(seconds: 25),
   }) async {
     final headers = <String, String>{'Accept': 'application/json'};
     if (body != null) {
@@ -191,10 +292,42 @@ class ApiClient {
           throw ApiException('Metode HTTP tidak didukung: $method');
       }
 
-      return await request.timeout(const Duration(seconds: 25));
+      return await request.timeout(timeout);
     } on TimeoutException {
       throw const ApiException(
         'Waktu koneksi habis. Periksa jaringan lalu coba lagi.',
+        code: 'timeout',
+      );
+    } on http.ClientException {
+      throw const ApiException(
+        'Tidak dapat terhubung ke server. Periksa koneksi internet.',
+        code: 'network',
+      );
+    }
+  }
+
+  Future<http.StreamedResponse> _rawStream(
+    String method,
+    Uri uri, {
+    Map<String, dynamic>? body,
+    String? token,
+    required Duration timeout,
+  }) async {
+    final request = http.Request(method, uri);
+    request.headers['Accept'] = 'text/event-stream, application/json';
+    if (body != null) {
+      request.headers['Content-Type'] = 'application/json';
+      request.body = jsonEncode(body);
+    }
+    if (token != null && token.isNotEmpty) {
+      request.headers['Authorization'] = 'Bearer $token';
+    }
+
+    try {
+      return await _httpClient.send(request).timeout(timeout);
+    } on TimeoutException {
+      throw const ApiException(
+        'Waktu koneksi asisten habis. Periksa jaringan lalu coba lagi.',
         code: 'timeout',
       );
     } on http.ClientException {
@@ -291,19 +424,46 @@ class ApiClient {
   }
 
   ApiException _toException(http.Response response) {
-    var code = 'http_${response.statusCode}';
-    var message = _defaultMessage(response.statusCode);
+    return _toExceptionFromParts(
+      response.statusCode,
+      response.headers,
+      response.body,
+    );
+  }
+
+  ApiException _toExceptionFromParts(
+    int statusCode,
+    Map<String, String> headers,
+    String rawBody,
+  ) {
+    var code = 'http_$statusCode';
+    var message = _defaultMessage(statusCode);
+    final retryAfter = int.tryParse(headers['retry-after'] ?? '');
 
     try {
-      final decoded = _decodeObject(response);
-      final error = parseMap(decoded['error']);
-      code = error['code']?.toString() ?? code;
-      message = error['message']?.toString() ?? message;
+      final raw = rawBody.trim();
+      if (raw.isNotEmpty) {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          final map = parseMap(decoded);
+          final error = parseMap(map['error']);
+          code = error['code']?.toString() ?? map['code']?.toString() ?? code;
+          message =
+              error['message']?.toString() ??
+              map['message']?.toString() ??
+              message;
+        }
+      }
     } catch (_) {
       // Keep the fallback message when the error body is not valid JSON.
     }
 
-    return ApiException(message, code: code, statusCode: response.statusCode);
+    return ApiException(
+      message,
+      code: code,
+      statusCode: statusCode,
+      retryAfterSeconds: retryAfter,
+    );
   }
 
   String _defaultMessage(int statusCode) {

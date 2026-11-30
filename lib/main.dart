@@ -7,11 +7,11 @@ import 'package:provider/provider.dart';
 
 import 'app/app.dart';
 import 'core/config/app_config.dart';
-import 'core/config/server_config.dart';
 import 'core/network/api_client.dart';
 import 'core/storage/app_settings_store.dart';
 import 'core/storage/secure_token_store.dart';
 import 'core/theme/theme_controller.dart';
+import 'data/assistant_repository.dart';
 import 'data/auth_repository.dart';
 import 'data/command_repository.dart';
 import 'data/dashboard_repository.dart';
@@ -33,13 +33,7 @@ Future<void> main() async {
 
   final tokenStore = SecureTokenStore();
   final settingsStore = AppSettingsStore();
-  final storedBaseUrl = await settingsStore.readApiBaseUrl();
-  final initialBaseUrl = AppConfig.allowServerSwitch
-      ? ServerConfig.normalizeOrDefault(
-          storedBaseUrl,
-          AppConfig.normalizedApiBaseUrl,
-        )
-      : AppConfig.normalizedApiBaseUrl;
+  final initialBaseUrl = await settingsStore.resolveEffectiveBaseUrl();
   final apiClient = ApiClient(baseUrl: initialBaseUrl, tokenStore: tokenStore);
   final authRepository = AuthRepository(
     apiClient: apiClient,
@@ -52,6 +46,10 @@ Future<void> main() async {
   final commandRepository = CommandRepository(apiClient: apiClient);
   final dashboardRepository = DashboardRepository(apiClient: apiClient);
   final eventRepository = EventRepository(apiClient: apiClient);
+  final assistantRepository = AssistantRepository(
+    apiClient: apiClient,
+    tokenStore: tokenStore,
+  );
   final provisioningService = ProvisioningService(
     baseUrl: AppConfig.provisioningBaseUrl,
   );
@@ -89,6 +87,7 @@ Future<void> main() async {
         Provider<CommandRepository>.value(value: commandRepository),
         Provider<DashboardRepository>.value(value: dashboardRepository),
         Provider<EventRepository>.value(value: eventRepository),
+        Provider<AssistantRepository>.value(value: assistantRepository),
         Provider<ProvisioningService>.value(value: provisioningService),
         Provider<PushRepository>.value(value: pushRepository),
         Provider<UserRepository>.value(value: userRepository),
