@@ -8,6 +8,7 @@ class RealtimeTypes {
   static const reconnected = 'realtime.reconnected';
   static const telemetryEnvironment = 'telemetry.environment';
   static const telemetryFire = 'telemetry.fire';
+  static const telemetryDevice = 'telemetry.device';
   static const riskUpdated = 'risk.updated';
   static const eventCreated = 'event.created';
   static const eventUpdated = 'event.updated';

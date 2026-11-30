@@ -19,8 +19,7 @@ import '../../models/event.dart';
 import '../../models/realtime_event.dart';
 import '../../services/realtime_service.dart';
 import '../../shared/widgets/app_header.dart';
-
-const _smokeThreshold = 500;
+import '../history/event_detail_sheet.dart';
 
 class AnalyticsScreen extends StatefulWidget {
   const AnalyticsScreen({super.key});
@@ -124,6 +123,28 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     }
   }
 
+  Future<void> _openEventDetail(
+    Event event,
+    List<DeviceStatus> statuses,
+  ) async {
+    Device? matchedDevice = event.device;
+    if (matchedDevice == null) {
+      for (final status in statuses) {
+        if (status.device.id == event.deviceId ||
+            status.device.deviceId == event.deviceId) {
+          matchedDevice = status.device;
+          break;
+        }
+      }
+    }
+    await showEventDetailSheet(
+      context,
+      event: event,
+      device: matchedDevice,
+      onUpdated: (_) => _load(showSpinner: false),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final data = _data;
@@ -178,6 +199,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                   child: _RecentEvents(
                     events: data.summary.recentEvents,
                     statuses: data.statuses,
+                    onEventTap: (event) => _openEventDetail(event, data.statuses),
                   ),
                 ),
                 const SliverToBoxAdapter(
@@ -218,7 +240,10 @@ class _AnalyticsData {
   DeviceStatus? get highestSmoke => _withFire.isEmpty ? null : _withFire.first;
 
   int get aboveThreshold => _withFire
-      .where((status) => (status.fire?.smokeLevel ?? 0) >= _smokeThreshold)
+      .where(
+        (status) =>
+            (status.fire?.smokeLevel ?? 0) >= AppConfig.smokeThresholdAdc,
+      )
       .length;
 
   Map<RiskLevel, int> get riskCounts {
@@ -286,7 +311,7 @@ class _MetricGrid extends StatelessWidget {
             value: hasStatuses
                 ? '${data.aboveThreshold} / ${data.statuses.length}'
                 : '—',
-            caption: 'Ambang ≥ $_smokeThreshold ADC',
+            caption: 'Ambang ≥ ${AppConfig.smokeThresholdAdc} ADC',
             color: data.aboveThreshold > 0
                 ? AppColors.danger
                 : context.appTextPrimary,
@@ -563,7 +588,7 @@ class _RankingRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final smoke = status.fire?.smokeLevel;
-    final fraction = smoke == null ? 0.0 : (smoke / 1023).clamp(0.0, 1.0);
+    final fraction = smoke == null ? 0.0 : (smoke / 1024).clamp(0.0, 1.0);
     final color = smoke == null ? context.appTextMuted : status.riskLevel.color;
 
     return InkWell(
@@ -646,10 +671,15 @@ class _RankingRow extends StatelessWidget {
 }
 
 class _RecentEvents extends StatelessWidget {
-  const _RecentEvents({required this.events, required this.statuses});
+  const _RecentEvents({
+    required this.events,
+    required this.statuses,
+    required this.onEventTap,
+  });
 
   final List<Event> events;
   final List<DeviceStatus> statuses;
+  final ValueChanged<Event> onEventTap;
 
   @override
   Widget build(BuildContext context) {
@@ -693,6 +723,7 @@ class _RecentEvents extends StatelessWidget {
                               events[index].device?.deviceId ??
                               deviceCodes[events[index].deviceId] ??
                               events[index].deviceCode,
+                          onTap: () => onEventTap(events[index]),
                         ),
                       ],
                     ],
@@ -705,76 +736,91 @@ class _RecentEvents extends StatelessWidget {
 }
 
 class _EventRow extends StatelessWidget {
-  const _EventRow({required this.event, required this.deviceCode});
+  const _EventRow({
+    required this.event,
+    required this.deviceCode,
+    required this.onTap,
+  });
 
   final Event event;
   final String deviceCode;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final color = _eventColor(event.severity);
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: AppSpacing.md),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            width: 26,
-            height: 26,
-            decoration: BoxDecoration(
-              color: color.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: AppSpacing.md),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              width: 26,
+              height: 26,
+              decoration: BoxDecoration(
+                color: color.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
+              ),
+              child: Icon(_eventIcon(event.severity), size: 14, color: color),
             ),
-            child: Icon(_eventIcon(event.severity), size: 14, color: color),
-          ),
-          const SizedBox(width: AppSpacing.sm),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            const SizedBox(width: AppSpacing.sm),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    event.typeLabel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: context.appTextPrimary,
+                      fontWeight: FontWeight.w600,
+                      fontSize: 11,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '$deviceCode · ${event.status.label}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall
+                        ?.copyWith(fontSize: 9.5, color: context.appTextMuted),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: AppSpacing.sm),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 Text(
-                  event.typeLabel,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                  event.severity.label,
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: context.appTextPrimary,
+                    fontSize: 9,
                     fontWeight: FontWeight.w600,
-                    fontSize: 11,
+                    color: color,
                   ),
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  '$deviceCode · ${event.status.label}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                  relativeTime(event.triggeredAt ?? event.createdAt),
                   style: Theme.of(context).textTheme.bodySmall
-                      ?.copyWith(fontSize: 9.5, color: context.appTextMuted),
+                      ?.copyWith(fontSize: 8.5, color: context.appTextMuted),
                 ),
               ],
             ),
-          ),
-          const SizedBox(width: AppSpacing.sm),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Text(
-                event.severity.label,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  fontSize: 9,
-                  fontWeight: FontWeight.w600,
-                  color: color,
-                ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                relativeTime(event.triggeredAt ?? event.createdAt),
-                style: Theme.of(context).textTheme.bodySmall
-                    ?.copyWith(fontSize: 8.5, color: context.appTextMuted),
-              ),
-            ],
-          ),
-        ],
+            const SizedBox(width: AppSpacing.xs),
+            Icon(
+              Icons.chevron_right_rounded,
+              size: 16,
+              color: context.appTextMuted,
+            ),
+          ],
+        ),
       ),
     );
   }

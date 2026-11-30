@@ -48,6 +48,8 @@ enum FireAlertChannel {
       case 'SENSOR_ERROR':
       case 'DEVICE_OFFLINE':
         return FireAlertChannel.sensorError;
+      case 'LOW_BATTERY':
+        return FireAlertChannel.warning;
       default:
         return FireAlertChannel.warning;
     }

@@ -67,6 +67,7 @@ class DeviceStatus {
     this.uptimeSeconds = 0,
     this.environment,
     this.fire,
+    this.deviceTelemetry,
     this.serverTime,
   });
 
@@ -78,16 +79,28 @@ class DeviceStatus {
   final int uptimeSeconds;
   final TelemetryEnvironment? environment;
   final TelemetryFire? fire;
+  final TelemetryDevice? deviceTelemetry;
   final DateTime? serverTime;
 
-  bool get hasTelemetry => environment != null || fire != null;
+  bool get hasTelemetry =>
+      environment != null || fire != null || deviceTelemetry != null;
 
   DateTime? get lastTelemetryAt {
-    final fireAt = fire?.recordedAt ?? fire?.receivedAt;
-    final environmentAt = environment?.recordedAt ?? environment?.receivedAt;
-    if (fireAt == null) return environmentAt;
-    if (environmentAt == null) return fireAt;
-    return fireAt.isAfter(environmentAt) ? fireAt : environmentAt;
+    final timestamps = <DateTime>[
+      if (fire?.recordedAt != null) fire!.recordedAt!,
+      if (fire?.receivedAt != null && fire?.recordedAt == null)
+        fire!.receivedAt!,
+      if (environment?.recordedAt != null) environment!.recordedAt!,
+      if (environment?.receivedAt != null && environment?.recordedAt == null)
+        environment!.receivedAt!,
+      if (deviceTelemetry?.recordedAt != null) deviceTelemetry!.recordedAt!,
+      if (deviceTelemetry?.receivedAt != null &&
+          deviceTelemetry?.recordedAt == null)
+        deviceTelemetry!.receivedAt!,
+    ];
+    if (timestamps.isEmpty) return null;
+    timestamps.sort((a, b) => b.compareTo(a));
+    return timestamps.first;
   }
 
   DeviceStatus copyWith({
@@ -99,6 +112,7 @@ class DeviceStatus {
     int? uptimeSeconds,
     TelemetryEnvironment? environment,
     TelemetryFire? fire,
+    TelemetryDevice? deviceTelemetry,
     DateTime? serverTime,
   }) {
     return DeviceStatus(
@@ -110,6 +124,7 @@ class DeviceStatus {
       uptimeSeconds: uptimeSeconds ?? this.uptimeSeconds,
       environment: environment ?? this.environment,
       fire: fire ?? this.fire,
+      deviceTelemetry: deviceTelemetry ?? this.deviceTelemetry,
       serverTime: serverTime ?? this.serverTime,
     );
   }
@@ -117,6 +132,7 @@ class DeviceStatus {
   factory DeviceStatus.fromJson(Map<String, dynamic> json) {
     final environmentJson = json['environment'];
     final fireJson = json['fire'];
+    final deviceTelemetryJson = json['device_telemetry'];
     final deviceJson = parseMap(json['device']);
 
     return DeviceStatus(
@@ -132,6 +148,9 @@ class DeviceStatus {
           ? TelemetryEnvironment.fromJson(parseMap(environmentJson))
           : null,
       fire: fireJson is Map ? TelemetryFire.fromJson(parseMap(fireJson)) : null,
+      deviceTelemetry: deviceTelemetryJson is Map
+          ? TelemetryDevice.fromJson(parseMap(deviceTelemetryJson))
+          : null,
       serverTime: parseDateTime(json['server_time']),
     );
   }

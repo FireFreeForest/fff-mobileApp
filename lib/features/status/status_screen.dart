@@ -132,7 +132,8 @@ class _StatusScreenState extends State<StatusScreen> {
       statuses.sort(_compareStatuses);
       _statuses = statuses;
 
-      if (_selected?.device.deviceId == deviceId) {
+      if (_selected?.device.deviceId == deviceId ||
+          _selected?.device.id == deviceId) {
         _selected = updated;
       }
     });
@@ -172,17 +173,24 @@ class _StatusScreenState extends State<StatusScreen> {
         _loading = false;
         _error = null;
 
-        final selectedId = _selected?.device.deviceId;
-        if (selectedId == null) {
+        final selectedCode = _selected?.device.deviceId;
+        final selectedUuid = _selected?.device.id;
+        if (selectedCode == null && selectedUuid == null) {
           _selected = null;
         } else {
           final matches = _visibleStatuses
-              .where((status) => status.device.deviceId == selectedId)
+              .where(
+                (status) =>
+                    (selectedCode != null &&
+                        status.device.deviceId == selectedCode) ||
+                    (selectedUuid != null && status.device.id == selectedUuid),
+              )
               .toList();
           _selected = matches.isEmpty ? null : matches.first;
         }
 
-        selectionLost = selectedId != null && _selected == null;
+        selectionLost =
+            (selectedCode != null || selectedUuid != null) && _selected == null;
         shouldFit = !_hasFitted && _locatedStatuses.isNotEmpty;
       });
 
@@ -1438,27 +1446,33 @@ class _SelectedBody extends StatelessWidget {
           ],
         ),
         const SizedBox(height: AppSpacing.sm),
-        Row(
+        Wrap(
+          spacing: AppSpacing.lg,
+          runSpacing: AppSpacing.sm,
           children: [
             _MiniMetric(
               label: 'ASAP',
               value: smoke == null ? '--' : '$smoke',
               suffix: 'ADC',
             ),
-            const SizedBox(width: AppSpacing.lg),
             _MiniMetric(
               label: 'SUHU',
               value:
                   status.environment?.temperature?.toStringAsFixed(1) ?? '--',
               suffix: '°C',
             ),
-            const SizedBox(width: AppSpacing.lg),
             _MiniMetric(
               label: 'TANAH',
               value:
                   status.environment?.soilMoisture.toStringAsFixed(0) ?? '--',
               suffix: 'ADC',
             ),
+            if (status.deviceTelemetry?.batteryPercentage != null)
+              _MiniMetric(
+                label: 'BATERAI',
+                value: '${status.deviceTelemetry!.batteryPercentage}',
+                suffix: '%',
+              ),
           ],
         ),
         const SizedBox(height: AppSpacing.md),

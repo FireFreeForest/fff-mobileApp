@@ -51,6 +51,38 @@ class Device {
 
   bool get hasLocation => latitude != null && longitude != null;
 
+  Device copyWith({
+    String? id,
+    String? deviceId,
+    String? name,
+    String? locationName,
+    DeviceConnection? status,
+    String? firmwareVersion,
+    double? latitude,
+    double? longitude,
+    DateTime? lastSeenAt,
+    DateTime? onlineSince,
+    int? uptimeSeconds,
+    DateTime? createdAt,
+    DateTime? updatedAt,
+  }) {
+    return Device(
+      id: id ?? this.id,
+      deviceId: deviceId ?? this.deviceId,
+      name: name ?? this.name,
+      locationName: locationName ?? this.locationName,
+      status: status ?? this.status,
+      firmwareVersion: firmwareVersion ?? this.firmwareVersion,
+      latitude: latitude ?? this.latitude,
+      longitude: longitude ?? this.longitude,
+      lastSeenAt: lastSeenAt ?? this.lastSeenAt,
+      onlineSince: onlineSince ?? this.onlineSince,
+      uptimeSeconds: uptimeSeconds ?? this.uptimeSeconds,
+      createdAt: createdAt ?? this.createdAt,
+      updatedAt: updatedAt ?? this.updatedAt,
+    );
+  }
+
   factory Device.fromJson(Map<String, dynamic> json) {
     return Device(
       id: json['id']?.toString() ?? '',

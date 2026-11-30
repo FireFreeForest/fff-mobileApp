@@ -5,6 +5,7 @@ import '../../core/network/api_exception.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/utils/date_format_utils.dart';
+import '../../core/utils/json_utils.dart';
 import '../../data/event_repository.dart';
 import '../../models/device.dart';
 import '../../models/event.dart';
@@ -271,6 +272,10 @@ class _EventDetailSheetState extends State<EventDetailSheet> {
                   ],
                 ),
               ),
+              if (_hasSnapshotMetadata(event.metadata)) ...[
+                const SizedBox(height: AppSpacing.md),
+                _MetadataSnapshotCard(metadata: event.metadata!),
+              ],
               const SizedBox(height: AppSpacing.md),
               Text('Linimasa', style: Theme.of(context).textTheme.titleSmall),
               const SizedBox(height: AppSpacing.sm),
@@ -480,6 +485,145 @@ class _InfoRow extends StatelessWidget {
           ),
         ),
         if (showDivider) const Divider(height: 0.5, thickness: 0.5),
+      ],
+    );
+  }
+}
+
+bool _hasSnapshotMetadata(Map<String, dynamic>? metadata) {
+  if (metadata == null || metadata.isEmpty) return false;
+  const keys = {
+    'metadata_source',
+    'temperature',
+    'humidity',
+    'soil_moisture',
+    'smoke_level',
+    'flame_detected',
+    'flame_level',
+    'pump',
+    'battery_percentage',
+    'battery_voltage',
+    'wifi_rssi',
+    'firmware_version',
+    'command_id',
+    'reason',
+  };
+  return keys.any(metadata.containsKey);
+}
+
+class _MetadataSnapshotCard extends StatelessWidget {
+  const _MetadataSnapshotCard({required this.metadata});
+
+  final Map<String, dynamic> metadata;
+
+  @override
+  Widget build(BuildContext context) {
+    final source = metadata['metadata_source']?.toString();
+    final capturedAt = parseDateTime(metadata['captured_at']);
+    final temperature = parseDouble(metadata['temperature']);
+    final humidity = parseDouble(metadata['humidity']);
+    final soil = parseDouble(metadata['soil_moisture']);
+    final smoke = parseInt(metadata['smoke_level']);
+    final flame = metadata['flame_detected'];
+    final flameLevel = parseInt(metadata['flame_level']);
+    final pump = metadata['pump'];
+    final batteryPct = parseInt(metadata['battery_percentage']);
+    final batteryVolt = parseDouble(metadata['battery_voltage']);
+    final wifiRssi = parseInt(metadata['wifi_rssi']);
+    final firmware = metadata['firmware_version']?.toString().trim();
+    final commandId = metadata['command_id']?.toString().trim();
+
+    final rows = <(String, String)>[
+      if (temperature != null)
+        ('Suhu udara', '${temperature.toStringAsFixed(1)}°C'),
+      if (humidity != null)
+        ('Kelembapan udara', '${humidity.toStringAsFixed(0)}%'),
+      if (soil != null) ('Kelembapan tanah', '${soil.toStringAsFixed(0)} ADC'),
+      if (smoke != null) ('Kadar asap', '$smoke ADC'),
+      if (flame is bool) ('Sensor api', flame ? 'Terdeteksi' : 'Aman'),
+      if (flameLevel != null) ('Level api', '$flameLevel ADC'),
+      if (pump is bool) ('Pompa air', pump ? 'Menyala' : 'Mati'),
+      if (batteryPct != null || batteryVolt != null)
+        (
+          'Baterai',
+          [
+            if (batteryPct != null) '$batteryPct%',
+            if (batteryVolt != null) '(${batteryVolt.toStringAsFixed(2)} V)',
+          ].join(' '),
+        ),
+      if (wifiRssi != null) ('Sinyal WiFi', '$wifiRssi dBm'),
+      if (firmware != null && firmware.isNotEmpty) ('Firmware', firmware),
+      if (commandId != null && commandId.isNotEmpty)
+        ('ID perintah', commandId),
+      if (capturedAt != null) ('Diambil pada', formatWibDateTime(capturedAt)),
+    ];
+
+    if (rows.isEmpty && source == null) return const SizedBox.shrink();
+
+    final sourceLabel = switch (source) {
+      'command' => 'Refresh langsung',
+      'cache' => 'Cache terakhir',
+      _ => null,
+    };
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Snapshot Telemetri',
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
+            ),
+            if (sourceLabel != null)
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.sm,
+                  vertical: 3,
+                ),
+                decoration: BoxDecoration(
+                  color: source == 'command'
+                      ? AppColors.successSoft
+                      : context.appSurface,
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: context.appBorder),
+                ),
+                child: Text(
+                  sourceLabel,
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    fontSize: 9,
+                    color: source == 'command'
+                        ? AppColors.success
+                        : context.appTextSecondary,
+                  ),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.lg,
+            vertical: AppSpacing.xs,
+          ),
+          decoration: BoxDecoration(
+            color: context.appSurface,
+            borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+          ),
+          child: Column(
+            children: [
+              for (var i = 0; i < rows.length; i++)
+                _InfoRow(
+                  label: rows[i].$1,
+                  value: rows[i].$2,
+                  showDivider: i < rows.length - 1,
+                ),
+            ],
+          ),
+        ),
       ],
     );
   }

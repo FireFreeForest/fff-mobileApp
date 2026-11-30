@@ -12,9 +12,11 @@ import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/risk_style.dart';
 import '../../core/utils/date_format_utils.dart';
+import '../../data/command_repository.dart';
 import '../../data/device_repository.dart';
 import '../../data/event_repository.dart';
 import '../../data/geocoding_repository.dart';
+import '../../models/command.dart';
 import '../../models/device.dart';
 import '../../models/device_status.dart';
 import '../../models/event.dart';
@@ -28,6 +30,7 @@ import '../../shared/widgets/smoke_chart.dart';
 import '../../shared/widgets/aggregate_chart.dart';
 import '../../shared/widgets/surface_card.dart';
 import '../../state/auth_controller.dart';
+import '../history/event_detail_sheet.dart';
 import 'widgets/pump_control_card.dart';
 import 'location_picker_screen.dart';
 
@@ -55,6 +58,10 @@ class _NodeDetailScreenState extends State<NodeDetailScreen> {
   Map<String, dynamic>? _fireAggregate;
   List<Event> _recentEvents = const [];
   StreamSubscription<RealtimeEvent>? _realtimeSubscription;
+  bool _refreshingTelemetry = false;
+  String? _pendingRefreshCommandId;
+  Timer? _refreshFallbackTimer;
+  int _loadGeneration = 0;
 
   @override
   void initState() {
@@ -67,6 +74,7 @@ class _NodeDetailScreenState extends State<NodeDetailScreen> {
 
   @override
   void dispose() {
+    _refreshFallbackTimer?.cancel();
     _realtimeSubscription?.cancel();
     super.dispose();
   }
@@ -84,6 +92,27 @@ class _NodeDetailScreenState extends State<NodeDetailScreen> {
 
     if (event.type == RealtimeTypes.commandAck ||
         event.type == RealtimeTypes.commandTimeout) {
+      if (_pendingRefreshCommandId != null &&
+          event.commandId == _pendingRefreshCommandId) {
+        _refreshFallbackTimer?.cancel();
+        final isTimeout = event.type == RealtimeTypes.commandTimeout;
+        final statusText = event.data['status']?.toString().toLowerCase();
+        setState(() {
+          _refreshingTelemetry = false;
+          _pendingRefreshCommandId = null;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              isTimeout
+                  ? 'Node belum merespons permintaan telemetri.'
+                  : statusText == 'failed'
+                  ? 'Permintaan telemetri ditolak perangkat.'
+                  : 'Telemetri terbaru diterima dari node.',
+            ),
+          ),
+        );
+      }
       unawaited(_load(showSpinner: false));
       return;
     }
@@ -136,6 +165,7 @@ class _NodeDetailScreenState extends State<NodeDetailScreen> {
   }
 
   Future<void> _load({bool showSpinner = true}) async {
+    final generation = ++_loadGeneration;
     if (showSpinner && mounted) {
       setState(() {
         _loading = true;
@@ -145,6 +175,12 @@ class _NodeDetailScreenState extends State<NodeDetailScreen> {
 
     try {
       final repository = context.read<DeviceRepository>();
+      EventRepository? eventRepository;
+      try {
+        eventRepository = context.read<EventRepository>();
+      } catch (_) {
+        eventRepository = null;
+      }
       final status = await repository.getStatus(widget.deviceId);
       var mergedStatus = status;
       try {
@@ -172,19 +208,21 @@ class _NodeDetailScreenState extends State<NodeDetailScreen> {
       }
 
       var recentEvents = <Event>[];
-      try {
-        final events = await context.read<EventRepository>().listEvents(
-          deviceId: widget.deviceId,
-          perPage: 5,
-        );
-        recentEvents = events.items;
-      } catch (_) {
-        recentEvents = [];
+      if (eventRepository != null) {
+        try {
+          final events = await eventRepository.listEvents(
+            deviceId: widget.deviceId,
+            perPage: 5,
+          );
+          recentEvents = events.items;
+        } catch (_) {
+          recentEvents = [];
+        }
       }
 
       fireHistory.sort((a, b) => _readingTime(a).compareTo(_readingTime(b)));
 
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
       setState(() {
         _data = _DetailData(status: mergedStatus, fireHistory: fireHistory);
         _recentEvents = recentEvents;
@@ -193,13 +231,13 @@ class _NodeDetailScreenState extends State<NodeDetailScreen> {
       });
       await _loadAggregates(showSpinner: false);
     } on ApiException catch (error) {
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
       setState(() {
         _loading = false;
         _error = error.message;
       });
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
       setState(() {
         _loading = false;
         _error = 'Detail node belum dapat dimuat.';
@@ -211,6 +249,95 @@ class _NodeDetailScreenState extends State<NodeDetailScreen> {
     return reading.recordedAt ??
         reading.receivedAt ??
         DateTime.fromMillisecondsSinceEpoch(0);
+  }
+
+  Future<void> _requestTelemetryRefresh() async {
+    if (_refreshingTelemetry) return;
+    setState(() => _refreshingTelemetry = true);
+    _refreshFallbackTimer?.cancel();
+
+    try {
+      final command = await context
+          .read<CommandRepository>()
+          .requestTelemetryRefresh(deviceId: widget.deviceId);
+      if (!mounted) return;
+
+      if (command.status == CommandStatus.success) {
+        setState(() {
+          _refreshingTelemetry = false;
+          _pendingRefreshCommandId = null;
+        });
+        await _load(showSpinner: false);
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Telemetri terbaru diterima dari node.')),
+        );
+        return;
+      }
+
+      setState(() => _pendingRefreshCommandId = command.commandId);
+      _refreshFallbackTimer = Timer(const Duration(seconds: 12), () {
+        if (!mounted || !_refreshingTelemetry) return;
+        setState(() {
+          _refreshingTelemetry = false;
+          _pendingRefreshCommandId = null;
+        });
+        unawaited(_load(showSpinner: false));
+      });
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _refreshingTelemetry = false;
+        _pendingRefreshCommandId = null;
+      });
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(error.message)));
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _refreshingTelemetry = false;
+        _pendingRefreshCommandId = null;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Gagal mengirim permintaan telemetri ke node.'),
+        ),
+      );
+    }
+  }
+
+  void _openRecentEvent(Event event, Device device) {
+    showEventDetailSheet(
+      context,
+      event: event,
+      device: device,
+      onUpdated: (updated) {
+        if (!mounted) return;
+        setState(() {
+          _recentEvents = _recentEvents
+              .map((item) => item.id == updated.id ? updated : item)
+              .toList();
+        });
+      },
+    );
+  }
+
+  Future<void> _openDeviceTelemetryHistory(Device device) async {
+    final repository = context.read<DeviceRepository>();
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _DeviceTelemetryHistorySheet(
+        repository: repository,
+        deviceId: widget.deviceId,
+        deviceLabel: device.displayName.isNotEmpty
+            ? '${device.displayName} (${device.deviceId})'
+            : device.deviceId,
+      ),
+    );
   }
 
   Future<void> _selectTrendRange(_TrendRange range) async {
@@ -307,141 +434,51 @@ class _NodeDetailScreenState extends State<NodeDetailScreen> {
     }
   }
 
-  Future<void> _editNode(BuildContext context) async {
+  Future<void> _editNode(BuildContext sheetHostContext) async {
     final status = _data?.status;
     if (status == null) return;
-    final nameController = TextEditingController(text: status.device.name);
-    final locationController = TextEditingController(
-      text: status.device.locationName,
-    );
-    LatLng? location = status.device.hasLocation
-        ? LatLng(status.device.latitude!, status.device.longitude!)
-        : null;
+    final deviceRepo = sheetHostContext.read<DeviceRepository>();
+    final messenger = ScaffoldMessenger.of(sheetHostContext);
 
-    final result = await showModalBottomSheet<bool>(
-      context: context,
+    final result = await showModalBottomSheet<_EditNodeResult>(
+      context: sheetHostContext,
       isScrollControlled: true,
-      builder: (sheetContext) {
-        return StatefulBuilder(
-          builder: (context, setSheetState) {
-            return SafeArea(
-              top: false,
-              child: Padding(
-                padding: EdgeInsets.fromLTRB(
-                  AppSpacing.lg,
-                  AppSpacing.sm,
-                  AppSpacing.lg,
-                  MediaQuery.viewInsetsOf(context).bottom + AppSpacing.lg,
-                ),
-                child: SingleChildScrollView(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Center(
-                        child: Container(
-                          width: 40,
-                          height: 4,
-                          margin: const EdgeInsets.only(bottom: AppSpacing.md),
-                          decoration: BoxDecoration(
-                            color: context.appBorder,
-                            borderRadius: BorderRadius.circular(
-                              AppSpacing.radiusPill,
-                            ),
-                          ),
-                        ),
-                      ),
-                      Text(
-                        'Ubah node',
-                        style: Theme.of(context).textTheme.titleLarge,
-                      ),
-                      const SizedBox(height: AppSpacing.md),
-                      TextField(
-                        controller: nameController,
-                        decoration: const InputDecoration(
-                          labelText: 'Nama node',
-                        ),
-                      ),
-                      const SizedBox(height: AppSpacing.sm),
-                      TextField(
-                        controller: locationController,
-                        decoration: const InputDecoration(
-                          labelText: 'Nama lokasi',
-                        ),
-                      ),
-                      const SizedBox(height: AppSpacing.sm),
-                      OutlinedButton.icon(
-                        onPressed: () async {
-                          final picked = await Navigator.of(context)
-                              .push<LatLng>(
-                                MaterialPageRoute(
-                                  builder: (_) => LocationPickerScreen(
-                                    initialLocation: location,
-                                  ),
-                                ),
-                              );
-                          if (picked == null) return;
-                          setSheetState(() => location = picked);
-                          try {
-                            final label = await context
-                                .read<GeocodingRepository>()
-                                .reverseLabel(
-                                  latitude: picked.latitude,
-                                  longitude: picked.longitude,
-                                );
-                            if (label != null) {
-                              setSheetState(
-                                () => locationController.text = label,
-                              );
-                            }
-                          } catch (_) {}
-                        },
-                        icon: const Icon(Icons.map_outlined),
-                        label: Text(
-                          location == null
-                              ? 'Pilih lokasi di peta'
-                              : '${location!.latitude.toStringAsFixed(5)}, ${location!.longitude.toStringAsFixed(5)}',
-                        ),
-                      ),
-                      const SizedBox(height: AppSpacing.md),
-                      FilledButton(
-                        onPressed: () => Navigator.of(sheetContext).pop(true),
-                        child: const Text('Simpan perubahan'),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            );
-          },
-        );
-      },
+      builder: (_) => _EditNodeSheet(
+        initialName: status.device.name,
+        initialLocationName: status.device.locationName,
+        initialLocation: status.device.hasLocation
+            ? LatLng(status.device.latitude!, status.device.longitude!)
+            : null,
+      ),
     );
-    if (result != true || !mounted) return;
+    if (result == null || !mounted) return;
 
     try {
-      await context.read<DeviceRepository>().updateDevice(
+      await deviceRepo.updateDevice(
         deviceId: widget.deviceId,
-        name: nameController.text.trim(),
-        locationName: locationController.text.trim(),
-        latitude: location?.latitude ?? status.device.latitude ?? 0,
-        longitude: location?.longitude ?? status.device.longitude ?? 0,
+        name: result.name,
+        locationName: result.locationName,
+        latitude: result.location?.latitude ?? status.device.latitude ?? 0,
+        longitude: result.location?.longitude ?? status.device.longitude ?? 0,
       );
-      nameController.dispose();
-      locationController.dispose();
       await _load(showSpinner: false);
     } on ApiException catch (error) {
-      nameController.dispose();
-      locationController.dispose();
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(error.message)));
+      messenger.showSnackBar(SnackBar(content: Text(error.message)));
+    } catch (_) {
+      if (!mounted) return;
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Gagal memperbarui informasi node.')),
+      );
     }
   }
 
-  Future<void> _confirmDelete(BuildContext context) async {
+  Future<void> _confirmDelete(BuildContext dialogHostContext) async {
+    final deviceRepo = dialogHostContext.read<DeviceRepository>();
+    final messenger = ScaffoldMessenger.of(dialogHostContext);
+    final router = GoRouter.of(dialogHostContext);
     final confirmed = await showDialog<bool>(
-      context: context,
+      context: dialogHostContext,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Hapus node?'),
         content: Text(
@@ -463,13 +500,17 @@ class _NodeDetailScreenState extends State<NodeDetailScreen> {
     if (confirmed != true || !mounted) return;
 
     try {
-      await context.read<DeviceRepository>().deleteDevice(widget.deviceId);
+      await deviceRepo.deleteDevice(widget.deviceId);
       if (!mounted) return;
-      context.go('/nodes');
+      router.go('/nodes');
     } on ApiException catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(error.message)));
+      messenger.showSnackBar(SnackBar(content: Text(error.message)));
+    } catch (_) {
+      if (!mounted) return;
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Gagal menghapus node.')),
+      );
     }
   }
 
@@ -533,6 +574,7 @@ class _NodeDetailScreenState extends State<NodeDetailScreen> {
     final status = data.status;
     final fire = status.fire;
     final environment = status.environment;
+    final devTel = status.deviceTelemetry;
     final temperature = environment?.temperature;
     final humidity = environment?.humidity;
     final soil = environment?.soilMoisture;
@@ -540,6 +582,13 @@ class _NodeDetailScreenState extends State<NodeDetailScreen> {
     final flameLevel = fire?.flameLevel;
     final smokeCritical = smoke != null && smoke >= AppConfig.smokeThresholdAdc;
     final temperatureHigh = temperature != null && temperature >= 40;
+    final online = status.connection == DeviceConnection.online;
+    final batteryPct = devTel?.batteryPercentage;
+    final batteryVoltage = devTel?.batteryVoltage;
+    final wifiRssi = devTel?.wifiRssi;
+    final firmware = (devTel?.firmwareVersion.trim().isNotEmpty ?? false)
+        ? devTel!.firmwareVersion.trim()
+        : status.device.firmwareVersion.trim();
 
     return RefreshIndicator(
       color: AppColors.primary,
@@ -562,6 +611,173 @@ class _NodeDetailScreenState extends State<NodeDetailScreen> {
               ),
             ),
           _StatusCard(status: status),
+          const SizedBox(height: AppSpacing.md),
+          Row(
+            children: [
+              if (canOperate) ...[
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: (!online || _refreshingTelemetry)
+                        ? null
+                        : _requestTelemetryRefresh,
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.sm,
+                        vertical: 10,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        if (_refreshingTelemetry)
+                          const SizedBox(
+                            width: 15,
+                            height: 15,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        else
+                          const Icon(Icons.sync_rounded, size: 17),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            _refreshingTelemetry
+                                ? 'Meminta...'
+                                : 'Tarik telemetri',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: AppSpacing.sm),
+              ],
+              Expanded(
+                child: FilledButton.tonal(
+                  onPressed: () {
+                    final prompt = Uri.encodeQueryComponent(
+                      'Analisis kondisi terkini dan potensi risiko pada node ${status.device.deviceId} (${status.device.displayName}).',
+                    );
+                    final ts = DateTime.now().microsecondsSinceEpoch;
+                    context.go('/assistant?prompt=$prompt&ts=$ts');
+                  },
+                  style: FilledButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.sm,
+                      vertical: 10,
+                    ),
+                  ),
+                  child: const Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(Icons.auto_awesome_rounded, size: 17),
+                      SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          'Tanya Asisten AI',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (canOperate && !online) ...[
+            const SizedBox(height: AppSpacing.xs),
+            Text(
+              'Node offline — tarik telemetri aktif saat perangkat online.',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: context.appTextMuted,
+                fontSize: 11,
+              ),
+            ),
+          ],
+          const SizedBox(height: AppSpacing.xl),
+          _SectionHeader(
+            title: 'KESEHATAN PERANGKAT',
+            trailing: devTel != null
+                ? relativeTime(devTel.recordedAt ?? devTel.receivedAt)
+                : 'Belum ada data',
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          SurfaceCard(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.md,
+              vertical: 0,
+            ),
+            child: Column(
+              children: [
+                _SensorRow(
+                  icon: (devTel?.isBatteryLow ?? false)
+                      ? Icons.battery_alert_rounded
+                      : Icons.battery_charging_full_rounded,
+                  title: 'Baterai perangkat',
+                  caption: devTel?.isBatteryLow == true
+                      ? 'Baterai lemah (< 20%)'
+                      : 'Daya modul sensor',
+                  value: batteryPct == null ? '--' : '$batteryPct%',
+                  valueCaption: batteryVoltage == null
+                      ? 'Persentase'
+                      : '${batteryVoltage.toStringAsFixed(2)} V',
+                  valueColor: devTel?.isBatteryLow == true
+                      ? AppColors.warning
+                      : context.appTextPrimary,
+                ),
+                const Divider(),
+                _SensorRow(
+                  icon: Icons.wifi_rounded,
+                  title: 'Sinyal WiFi',
+                  caption: 'Kekuatan koneksi node',
+                  value: wifiRssi == null ? '--' : '$wifiRssi dBm',
+                  valueCaption: devTel?.wifiSignalLabel ?? '—',
+                  valueColor: wifiRssi != null && wifiRssi < -75
+                      ? AppColors.warning
+                      : context.appTextPrimary,
+                ),
+                const Divider(),
+                InkWell(
+                  onTap: () => _openDeviceTelemetryHistory(status.device),
+                  borderRadius: const BorderRadius.only(
+                    bottomLeft: Radius.circular(AppSpacing.radiusMd),
+                    bottomRight: Radius.circular(AppSpacing.radiusMd),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm + 2),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.history_rounded,
+                          size: 16,
+                          color: AppColors.primary,
+                        ),
+                        const SizedBox(width: AppSpacing.sm),
+                        Expanded(
+                          child: Text(
+                            'Lihat riwayat baterai & WiFi',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              color: AppColors.primary,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        Icon(
+                          Icons.chevron_right_rounded,
+                          size: 18,
+                          color: AppColors.primary,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
           const SizedBox(height: AppSpacing.xl),
           _SectionHeader(title: 'PEMBACAAN SENSOR', trailing: 'Data langsung'),
           const SizedBox(height: AppSpacing.sm),
@@ -590,7 +806,7 @@ class _NodeDetailScreenState extends State<NodeDetailScreen> {
                 _SensorRow(
                   icon: Icons.flare_outlined,
                   title: 'Level api',
-                  caption: 'Nilai analog sensor api',
+                  caption: 'ADC · lebih rendah menandakan ada api',
                   value: flameLevel == null ? '--' : '$flameLevel',
                   valueCaption: 'ADC',
                   valueColor: context.appTextPrimary,
@@ -636,7 +852,7 @@ class _NodeDetailScreenState extends State<NodeDetailScreen> {
                 _SensorRow(
                   icon: Icons.grass_outlined,
                   title: 'Kelembapan tanah',
-                  caption: 'Nilai mentah sensor tanah',
+                  caption: 'ADC · lebih tinggi berarti lebih kering',
                   value: soil == null ? '--' : soil.toStringAsFixed(0),
                   valueCaption: 'Sensor tanah · ADC',
                   valueColor: context.appTextPrimary,
@@ -827,7 +1043,10 @@ class _NodeDetailScreenState extends State<NodeDetailScreen> {
           const SizedBox(height: AppSpacing.xl),
           const _SectionHeader(title: 'AKTIVITAS TERBARU'),
           const SizedBox(height: AppSpacing.sm),
-          _RecentActivityCard(events: _recentEvents),
+          _RecentActivityCard(
+            events: _recentEvents,
+            onTapEvent: (event) => _openRecentEvent(event, status.device),
+          ),
           const SizedBox(height: AppSpacing.xl),
           const _SectionHeader(title: 'INFORMASI NODE'),
           const SizedBox(height: AppSpacing.sm),
@@ -838,9 +1057,7 @@ class _NodeDetailScreenState extends State<NodeDetailScreen> {
                 const Divider(),
                 _InfoRow(
                   label: 'Firmware',
-                  value: status.device.firmwareVersion.trim().isEmpty
-                      ? 'Belum tercatat'
-                      : status.device.firmwareVersion,
+                  value: firmware.isEmpty ? 'Belum tercatat' : firmware,
                 ),
                 const Divider(),
                 _InfoRow(
@@ -954,9 +1171,31 @@ class _LocationCard extends StatelessWidget {
 }
 
 class _RecentActivityCard extends StatelessWidget {
-  const _RecentActivityCard({required this.events});
+  const _RecentActivityCard({
+    required this.events,
+    this.onTapEvent,
+  });
 
   final List<Event> events;
+  final ValueChanged<Event>? onTapEvent;
+
+  (Color, Color, IconData) _styleFor(Event event) {
+    final icon = switch (event.eventType.toUpperCase()) {
+      'FIRE_DETECTED' => Icons.local_fire_department_rounded,
+      'SMOKE_DETECTED' => Icons.air_rounded,
+      'LOW_BATTERY' => Icons.battery_alert_rounded,
+      'DEVICE_OFFLINE' => Icons.cloud_off_rounded,
+      'TEMPERATURE_HIGH' => Icons.thermostat_rounded,
+      'SOIL_DRY' => Icons.grass_rounded,
+      'SENSOR_ERROR' => Icons.sensors_off_rounded,
+      _ => Icons.notifications_outlined,
+    };
+    return switch (event.severity) {
+      EventSeverity.critical => (AppColors.danger, AppColors.dangerSoft, icon),
+      EventSeverity.error => (AppColors.primaryDark, AppColors.infoSoft, icon),
+      EventSeverity.warning => (AppColors.warning, AppColors.warningSoft, icon),
+    };
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -975,30 +1214,40 @@ class _RecentActivityCard extends StatelessWidget {
         children: [
           for (var i = 0; i < events.length; i++) ...[
             if (i > 0) const Divider(height: 1),
-            ListTile(
-              leading: Container(
-                width: 36,
-                height: 36,
-                decoration: BoxDecoration(
-                  color: AppColors.warningSoft,
-                  borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
-                ),
-                child: const Icon(
-                  Icons.notifications_outlined,
-                  size: 18,
-                  color: AppColors.warning,
-                ),
-              ),
-              title: Text(
-                events[i].typeLabel,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              subtitle: Text(
-                '${events[i].status.label} · ${relativeTime(events[i].triggeredAt ?? events[i].createdAt)}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
+            Builder(
+              builder: (context) {
+                final event = events[i];
+                final (color, bgColor, icon) = _styleFor(event);
+                return ListTile(
+                  onTap: onTapEvent == null ? null : () => onTapEvent!(event),
+                  leading: Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: bgColor,
+                      borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
+                    ),
+                    child: Icon(icon, size: 18, color: color),
+                  ),
+                  title: Text(
+                    event.typeLabel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  subtitle: Text(
+                    '${event.status.label} · ${relativeTime(event.triggeredAt ?? event.createdAt)}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  trailing: onTapEvent == null
+                      ? null
+                      : Icon(
+                          Icons.chevron_right_rounded,
+                          size: 18,
+                          color: context.appTextMuted,
+                        ),
+                );
+              },
             ),
           ],
         ],
@@ -1285,15 +1534,28 @@ class _SectionHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Text(title, style: Theme.of(context).textTheme.labelSmall),
-        if (trailing != null)
-          Text(
-            trailing!,
-            style: Theme.of(context).textTheme.bodySmall
-                ?.copyWith(fontSize: 10, color: context.appTextMuted),
+        Expanded(
+          child: Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.labelSmall,
           ),
+        ),
+        if (trailing != null) ...[
+          const SizedBox(width: AppSpacing.sm),
+          Flexible(
+            child: Text(
+              trailing!,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.end,
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(fontSize: 10, color: context.appTextMuted),
+            ),
+          ),
+        ],
       ],
     );
   }
@@ -1469,6 +1731,361 @@ class _ErrorBanner extends StatelessWidget {
           ),
           TextButton(onPressed: onRetry, child: const Text('Ulangi')),
         ],
+      ),
+    );
+  }
+}
+
+class _DeviceTelemetryHistorySheet extends StatefulWidget {
+  const _DeviceTelemetryHistorySheet({
+    required this.repository,
+    required this.deviceId,
+    required this.deviceLabel,
+  });
+
+  final DeviceRepository repository;
+  final String deviceId;
+  final String deviceLabel;
+
+  @override
+  State<_DeviceTelemetryHistorySheet> createState() =>
+      _DeviceTelemetryHistorySheetState();
+}
+
+class _DeviceTelemetryHistorySheetState
+    extends State<_DeviceTelemetryHistorySheet> {
+  List<TelemetryDevice> _items = const [];
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final result = await widget.repository.listDeviceTelemetry(
+        widget.deviceId,
+        perPage: 30,
+      );
+      if (!mounted) return;
+      setState(() {
+        _items = result.items;
+        _loading = false;
+      });
+    } on ApiException catch (err) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = err.message;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = 'Riwayat telemetri perangkat belum dapat dimuat.';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      decoration: BoxDecoration(
+        color: context.appBackground,
+        borderRadius: const BorderRadius.vertical(
+          top: Radius.circular(AppSpacing.radiusLg),
+        ),
+      ),
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.lg,
+        AppSpacing.md,
+        AppSpacing.lg,
+        AppSpacing.xl,
+      ),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.of(context).size.height * 0.78,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Center(
+              child: Container(
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: context.appBorder,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            const SizedBox(height: AppSpacing.md),
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Riwayat Kesehatan Perangkat',
+                        style: theme.textTheme.titleMedium,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        widget.deviceLabel,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: context.appTextSecondary,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  onPressed: _loading ? null : _load,
+                  tooltip: 'Muat ulang',
+                  icon: const Icon(Icons.refresh_rounded),
+                ),
+              ],
+            ),
+            const SizedBox(height: AppSpacing.md),
+            if (_loading)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: AppSpacing.xxl),
+                child: Center(
+                  child: CircularProgressIndicator(color: AppColors.primary),
+                ),
+              )
+            else if (_error != null)
+              _ErrorBanner(message: _error!, onRetry: _load)
+            else if (_items.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: AppSpacing.xxl),
+                child: Text(
+                  'Belum ada log telemetri baterai & WiFi tercatat.',
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: context.appTextSecondary,
+                  ),
+                ),
+              )
+            else
+              Flexible(
+                child: SurfaceCard(
+                  padding: EdgeInsets.zero,
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: _items.length,
+                    separatorBuilder: (_, _) => const Divider(height: 1),
+                    itemBuilder: (context, index) {
+                      final item = _items[index];
+                      final ts = item.recordedAt ?? item.receivedAt;
+                      final pct = item.batteryPercentage;
+                      final volt = item.batteryVoltage;
+                      final rssi = item.wifiRssi;
+                      final batteryText = [
+                        if (pct != null) '$pct%',
+                        if (volt != null) '(${volt.toStringAsFixed(2)} V)',
+                      ].join(' ');
+                      final fw = item.firmwareVersion.trim();
+                      return ListTile(
+                        leading: Container(
+                          width: 36,
+                          height: 36,
+                          decoration: BoxDecoration(
+                            color: item.isBatteryLow
+                                ? AppColors.warningSoft
+                                : AppColors.infoSoft,
+                            borderRadius: BorderRadius.circular(
+                              AppSpacing.radiusSm,
+                            ),
+                          ),
+                          child: Icon(
+                            item.isBatteryLow
+                                ? Icons.battery_alert_rounded
+                                : Icons.battery_charging_full_rounded,
+                            size: 18,
+                            color: item.isBatteryLow
+                                ? AppColors.warning
+                                : AppColors.primaryDark,
+                          ),
+                        ),
+                        title: Text(
+                          '${batteryText.isEmpty ? '--' : batteryText} · ${rssi == null ? '--' : '$rssi dBm'}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                        subtitle: Text(
+                          [
+                            if (ts != null) '${formatWibDateTime(ts)} WIB',
+                            if (fw.isNotEmpty) 'FW $fw',
+                          ].join(' · '),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: context.appTextSecondary,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _EditNodeResult {
+  const _EditNodeResult({
+    required this.name,
+    required this.locationName,
+    required this.location,
+  });
+
+  final String name;
+  final String locationName;
+  final LatLng? location;
+}
+
+class _EditNodeSheet extends StatefulWidget {
+  const _EditNodeSheet({
+    required this.initialName,
+    required this.initialLocationName,
+    required this.initialLocation,
+  });
+
+  final String initialName;
+  final String initialLocationName;
+  final LatLng? initialLocation;
+
+  @override
+  State<_EditNodeSheet> createState() => _EditNodeSheetState();
+}
+
+class _EditNodeSheetState extends State<_EditNodeSheet> {
+  late final TextEditingController _nameController;
+  late final TextEditingController _locationController;
+  LatLng? _location;
+
+  @override
+  void initState() {
+    super.initState();
+    _nameController = TextEditingController(text: widget.initialName);
+    _locationController = TextEditingController(
+      text: widget.initialLocationName,
+    );
+    _location = widget.initialLocation;
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _locationController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          AppSpacing.lg,
+          AppSpacing.sm,
+          AppSpacing.lg,
+          MediaQuery.viewInsetsOf(context).bottom + AppSpacing.lg,
+        ),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: AppSpacing.md),
+                  decoration: BoxDecoration(
+                    color: context.appBorder,
+                    borderRadius: BorderRadius.circular(AppSpacing.radiusPill),
+                  ),
+                ),
+              ),
+              Text(
+                'Ubah node',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+              const SizedBox(height: AppSpacing.md),
+              TextField(
+                controller: _nameController,
+                decoration: const InputDecoration(labelText: 'Nama node'),
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              TextField(
+                controller: _locationController,
+                decoration: const InputDecoration(labelText: 'Nama lokasi'),
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              OutlinedButton.icon(
+                onPressed: () async {
+                  final geocodingRepo = context.read<GeocodingRepository>();
+                  final picked = await Navigator.of(context).push<LatLng>(
+                    MaterialPageRoute(
+                      builder: (_) =>
+                          LocationPickerScreen(initialLocation: _location),
+                    ),
+                  );
+                  if (picked == null || !mounted) return;
+                  setState(() => _location = picked);
+                  try {
+                    final label = await geocodingRepo.reverseLabel(
+                      latitude: picked.latitude,
+                      longitude: picked.longitude,
+                    );
+                    if (label != null && mounted) {
+                      setState(() => _locationController.text = label);
+                    }
+                  } catch (_) {}
+                },
+                icon: const Icon(Icons.map_outlined),
+                label: Text(
+                  _location == null
+                      ? 'Pilih lokasi di peta'
+                      : '${_location!.latitude.toStringAsFixed(5)}, ${_location!.longitude.toStringAsFixed(5)}',
+                ),
+              ),
+              const SizedBox(height: AppSpacing.md),
+              FilledButton(
+                onPressed: () => Navigator.of(context).pop(
+                  _EditNodeResult(
+                    name: _nameController.text.trim(),
+                    locationName: _locationController.text.trim(),
+                    location: _location,
+                  ),
+                ),
+                child: const Text('Simpan perubahan'),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

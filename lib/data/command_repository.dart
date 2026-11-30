@@ -27,6 +27,15 @@ class CommandRepository {
     return Command.fromJson(parseMap(response['data']));
   }
 
+  Future<Command> requestTelemetryRefresh({required String deviceId}) async {
+    final response = await _apiClient.postJson(
+      '/api/v1/devices/$deviceId/commands',
+      body: const {'action': 'GET_ALL_TELEMETRY', 'payload': <String, dynamic>{}},
+      idempotencyKey: _uuid.v4(),
+    );
+    return Command.fromJson(parseMap(response['data']));
+  }
+
   Future<Command> getCommand(String commandId) async {
     final response = await _apiClient.getJson('/api/v1/commands/$commandId');
     return Command.fromJson(parseMap(response['data']));

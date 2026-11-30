@@ -235,8 +235,8 @@ class _AggregatePainter extends CustomPainter {
                 ? 60.0
                 : key == 'humidity'
                 ? 100.0
-                : 1023.0)
-          : math.max(1023.0, valid.reduce(math.max));
+                : 1024.0)
+          : math.max(1024.0, valid.reduce(math.max));
 
       final offsets = <Offset>[];
       for (var i = 0; i < values.length; i++) {

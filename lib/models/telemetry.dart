@@ -70,6 +70,51 @@ class TelemetryFire {
   }
 }
 
+class TelemetryDevice {
+  const TelemetryDevice({
+    required this.id,
+    required this.deviceId,
+    this.firmwareVersion = '',
+    this.wifiRssi,
+    this.batteryVoltage,
+    this.batteryPercentage,
+    this.recordedAt,
+    this.receivedAt,
+  });
+
+  final int id;
+  final String deviceId;
+  final String firmwareVersion;
+  final int? wifiRssi;
+  final double? batteryVoltage;
+  final int? batteryPercentage;
+  final DateTime? recordedAt;
+  final DateTime? receivedAt;
+
+  bool get isBatteryLow => batteryPercentage != null && batteryPercentage! < 20;
+
+  String get wifiSignalLabel {
+    final rssi = wifiRssi;
+    if (rssi == null) return '—';
+    if (rssi >= -60) return 'Bagus';
+    if (rssi >= -75) return 'Cukup';
+    return 'Lemah';
+  }
+
+  factory TelemetryDevice.fromJson(Map<String, dynamic> json) {
+    return TelemetryDevice(
+      id: parseInt(json['id']) ?? 0,
+      deviceId: json['device_id']?.toString() ?? '',
+      firmwareVersion: json['firmware_version']?.toString() ?? '',
+      wifiRssi: parseInt(json['wifi_rssi']),
+      batteryVoltage: parseDouble(json['battery_voltage']),
+      batteryPercentage: parseInt(json['battery_percentage']),
+      recordedAt: parseDateTime(json['recorded_at']),
+      receivedAt: parseDateTime(json['received_at']),
+    );
+  }
+}
+
 class EnvironmentAggregatePoint {
   const EnvironmentAggregatePoint({
     this.bucketStart,

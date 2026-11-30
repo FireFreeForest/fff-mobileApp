@@ -106,6 +106,9 @@ class DeviceRepository {
       fire: data['fire'] is Map
           ? TelemetryFire.fromJson(parseMap(data['fire']))
           : null,
+      deviceTelemetry: data['device_telemetry'] is Map
+          ? TelemetryDevice.fromJson(parseMap(data['device_telemetry']))
+          : null,
     );
   }
 
@@ -169,6 +172,25 @@ class DeviceRepository {
       },
     );
     return Paginated.fromJson(response, TelemetryEnvironment.fromJson);
+  }
+
+  Future<Paginated<TelemetryDevice>> listDeviceTelemetry(
+    String deviceId, {
+    DateTime? from,
+    DateTime? to,
+    int page = 1,
+    int perPage = 20,
+  }) async {
+    final response = await _apiClient.getJson(
+      '/api/v1/devices/$deviceId/telemetry/device',
+      query: {
+        if (from != null) 'from': from.toUtc().toIso8601String(),
+        if (to != null) 'to': to.toUtc().toIso8601String(),
+        'page': '$page',
+        'per_page': '$perPage',
+      },
+    );
+    return Paginated.fromJson(response, TelemetryDevice.fromJson);
   }
 
   Future<Map<String, dynamic>> aggregateEnvironment(

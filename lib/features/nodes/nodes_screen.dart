@@ -392,9 +392,14 @@ class _NodeRow extends StatelessWidget {
           ].join(' · ');
 
     final lastSeen = status.lastTelemetryAt ?? status.lastSeenAt;
-    final connectionLabel = offline
-        ? 'Offline · ${relativeTime(lastSeen)}'
-        : 'Online · ${relativeTime(lastSeen)}';
+    final batteryPct = status.deviceTelemetry?.batteryPercentage;
+    final batteryLow = status.deviceTelemetry?.isBatteryLow ?? false;
+    final connectionLabel = [
+      offline
+          ? 'Offline · ${relativeTime(lastSeen)}'
+          : 'Online · ${relativeTime(lastSeen)}',
+      if (batteryPct != null) 'Baterai $batteryPct%',
+    ].join(' · ');
 
     return Material(
       color: Colors.transparent,
@@ -430,8 +435,12 @@ class _NodeRow extends StatelessWidget {
                       connectionLabel,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodySmall
-                          ?.copyWith(fontSize: 10, color: context.appTextMuted),
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        fontSize: 10,
+                        color: batteryLow
+                            ? AppColors.warning
+                            : context.appTextMuted,
+                      ),
                     ),
                   ],
                 ),

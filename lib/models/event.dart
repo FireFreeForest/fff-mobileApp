@@ -116,6 +116,8 @@ class Event {
         return 'Sensor bermasalah';
       case 'DEVICE_OFFLINE':
         return 'Perangkat offline';
+      case 'LOW_BATTERY':
+        return 'Baterai perangkat lemah';
       default:
         return eventType;
     }
