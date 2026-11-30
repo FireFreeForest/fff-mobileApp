@@ -1142,11 +1142,35 @@ void main() {
           () => commandRepo.requestTelemetryRefresh(deviceId: 'FFF-01'),
         ).called(1);
 
-        // Cycle to next node via carousel chevron
+        // Cycle to next node via carousel chevron, then back to FFF-01 and rapid close -> reselect (< 220ms)
         await tester.ensureVisible(find.byTooltip('Node berikutnya'));
         await tester.tap(find.byTooltip('Node berikutnya'));
         await tester.pumpAndSettle();
         expect(find.text('2/3'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        await tester.tap(find.byTooltip('Node sebelumnya'));
+        await tester.pumpAndSettle();
+        expect(find.text('1/3'), findsOneWidget);
+
+        // Rapid close -> reselect same node within < 220ms AnimatedSwitcher transition
+        await tester.tap(find.byTooltip('Tutup'));
+        await tester.pump(const Duration(milliseconds: 80));
+        final chipFinder = find
+            .descendant(
+              of: find.byType(DraggableScrollableSheet),
+              matching: find.text('FFF-01'),
+            )
+            .first;
+        await tester.ensureVisible(chipFinder);
+        await tester.pump(const Duration(milliseconds: 20));
+        await tester.tap(chipFinder);
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(tester.takeException(), isNull);
+        await tester.pumpAndSettle();
+
+        expect(find.text('NODE TERPILIH'), findsOneWidget);
+        expect(find.text('1/3'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );

@@ -98,6 +98,7 @@ class _StatusScreenState extends State<StatusScreen>
   bool _requestingTelemetry = false;
   String? _error;
   int _loadGeneration = 0;
+  int _selectionSeq = 0;
   StreamSubscription<RealtimeEvent>? _realtimeSubscription;
 
   @override
@@ -373,7 +374,12 @@ class _StatusScreenState extends State<StatusScreen>
   }
 
   void _focusNode(DeviceStatus status) {
-    setState(() => _selected = status);
+    setState(() {
+      if (_selected?.device.deviceId != status.device.deviceId) {
+        _selectionSeq++;
+      }
+      _selected = status;
+    });
 
     if (status.device.hasLocation) {
       final point = LatLng(status.device.latitude!, status.device.longitude!);
@@ -761,42 +767,47 @@ class _StatusScreenState extends State<StatusScreen>
             left: 0,
             right: 0,
             bottom: 0,
-            child: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 220),
-              switchInCurve: Curves.easeOutCubic,
-              switchOutCurve: Curves.easeInCubic,
-              transitionBuilder: (child, animation) {
-                final slide = Tween<Offset>(
-                  begin: const Offset(0, 0.12),
-                  end: Offset.zero,
-                ).animate(animation);
-                return FadeTransition(
-                  opacity: animation,
-                  child: SlideTransition(position: slide, child: child),
-                );
-              },
-              child: _selected == null
-                  ? const SizedBox.shrink(key: ValueKey('no-selected-node'))
-                  : _SelectedNodePanel(
-                      key: ValueKey(_selected!.device.deviceId),
-                      status: _selected!,
-                      selectedIndex: selectedIndex,
-                      visibleCount: visible.length,
-                      total: _statuses.length,
-                      canOperate: canOperate && hasCommandRepo,
-                      requestingTelemetry: _requestingTelemetry,
-                      onPrevious: visible.length > 1
-                          ? () => _selectRelative(-1)
-                          : null,
-                      onNext: visible.length > 1
-                          ? () => _selectRelative(1)
-                          : null,
-                      onOpenDetail: () => _openDetail(_selected!),
-                      onRequestTelemetry: () =>
-                          _requestTelemetryRefresh(_selected!),
-                      onAskAssistant: () => _askAssistant(_selected!),
-                      onClearSelection: _clearSelection,
-                    ),
+            child: IgnorePointer(
+              ignoring: _selected == null,
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 220),
+                switchInCurve: Curves.easeOutCubic,
+                switchOutCurve: Curves.easeInCubic,
+                transitionBuilder: (child, animation) {
+                  final slide = Tween<Offset>(
+                    begin: const Offset(0, 0.12),
+                    end: Offset.zero,
+                  ).animate(animation);
+                  return FadeTransition(
+                    opacity: animation,
+                    child: SlideTransition(position: slide, child: child),
+                  );
+                },
+                child: _selected == null
+                    ? const SizedBox.shrink(key: ValueKey('no-selected-node'))
+                    : _SelectedNodePanel(
+                        key: ValueKey(
+                          '${_selected!.device.deviceId}_$_selectionSeq',
+                        ),
+                        status: _selected!,
+                        selectedIndex: selectedIndex,
+                        visibleCount: visible.length,
+                        total: _statuses.length,
+                        canOperate: canOperate && hasCommandRepo,
+                        requestingTelemetry: _requestingTelemetry,
+                        onPrevious: visible.length > 1
+                            ? () => _selectRelative(-1)
+                            : null,
+                        onNext: visible.length > 1
+                            ? () => _selectRelative(1)
+                            : null,
+                        onOpenDetail: () => _openDetail(_selected!),
+                        onRequestTelemetry: () =>
+                            _requestTelemetryRefresh(_selected!),
+                        onAskAssistant: () => _askAssistant(_selected!),
+                        onClearSelection: _clearSelection,
+                      ),
+              ),
             ),
           ),
         ],
