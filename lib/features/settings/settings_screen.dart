@@ -15,31 +15,67 @@ import '../../shared/widgets/app_header.dart';
 import '../../services/realtime_service.dart';
 import '../../state/auth_controller.dart';
 
-class SettingsScreen extends StatelessWidget {
+class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
+
+  @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends State<SettingsScreen> {
+  bool _serverLocked = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadServerLock();
+  }
+
+  Future<void> _loadServerLock() async {
+    try {
+      final locked = await context.read<AppSettingsStore>().readServerLocked();
+      if (!mounted) return;
+      setState(() => _serverLocked = locked);
+    } catch (_) {}
+  }
 
   Future<void> _editServer(BuildContext context) async {
     final apiClient = context.read<ApiClient>();
     final settingsStore = context.read<AppSettingsStore>();
     final realtimeService = context.read<RealtimeService>();
     final auth = context.read<AuthController>();
+    final previousUrl = apiClient.baseUrl;
 
-    final newUrl = await showDialog<String>(
+    final result = await showDialog<ServerSettingsResult>(
       context: context,
-      builder: (_) => ServerSettingsDialog(currentUrl: apiClient.baseUrl),
+      builder: (_) => ServerSettingsDialog(
+        currentUrl: previousUrl,
+        initialLocked: _serverLocked,
+      ),
     );
-    if (newUrl == null) return;
+    if (result == null) return;
 
-    if (auth.isAuthenticated) {
+    final urlChanged = result.url != previousUrl;
+    if (urlChanged && auth.isAuthenticated) {
       await auth.resetSessionForServerChange();
     }
-    await settingsStore.saveApiBaseUrl(newUrl);
-    apiClient.updateBaseUrl(newUrl);
-    await realtimeService.updateApiBaseUrl(newUrl);
+    await settingsStore.saveServerLocked(result.locked);
+    await settingsStore.saveApiBaseUrl(result.url);
+    apiClient.updateBaseUrl(result.url);
+    await realtimeService.updateApiBaseUrl(result.url);
 
     if (!context.mounted) return;
+    setState(() => _serverLocked = result.locked);
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Server diubah. Silakan masuk kembali.')),
+      SnackBar(
+        content: Text(
+          urlChanged
+              ? 'Server diubah. Silakan masuk kembali.'
+              : result.locked
+              ? 'Server dikunci ke endpoint default.'
+              : 'Kunci server dibuka. URL dapat diedit.',
+        ),
+      ),
     );
   }
 
@@ -282,12 +318,16 @@ class SettingsScreen extends StatelessWidget {
                 if (AppConfig.allowServerSwitch) ...[
                   ListTile(
                     leading: Icon(
-                      Icons.dns_outlined,
-                      color: context.appTextSecondary,
+                      _serverLocked
+                          ? Icons.lock_outline_rounded
+                          : Icons.lock_open_rounded,
+                      color: _serverLocked
+                          ? AppColors.primary
+                          : context.appTextSecondary,
                     ),
                     title: const Text('Server backend'),
                     subtitle: Text(
-                      context.read<ApiClient>().baseUrl,
+                      '${context.read<ApiClient>().baseUrl} · ${_serverLocked ? 'Terkunci' : 'Dapat diedit'}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),

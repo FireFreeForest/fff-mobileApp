@@ -27,6 +27,21 @@ class _LoginScreenState extends State<LoginScreen> {
   final _passwordController = TextEditingController();
 
   bool _obscurePassword = true;
+  bool _serverLocked = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadServerLock();
+  }
+
+  Future<void> _loadServerLock() async {
+    try {
+      final locked = await context.read<AppSettingsStore>().readServerLocked();
+      if (!mounted) return;
+      setState(() => _serverLocked = locked);
+    } catch (_) {}
+  }
 
   @override
   void dispose() {
@@ -40,20 +55,31 @@ class _LoginScreenState extends State<LoginScreen> {
     final settingsStore = context.read<AppSettingsStore>();
     final realtimeService = context.read<RealtimeService>();
 
-    final newUrl = await showDialog<String>(
+    final result = await showDialog<ServerSettingsResult>(
       context: context,
-      builder: (_) => ServerSettingsDialog(currentUrl: apiClient.baseUrl),
+      builder: (_) => ServerSettingsDialog(
+        currentUrl: apiClient.baseUrl,
+        initialLocked: _serverLocked,
+      ),
     );
-    if (newUrl == null || !mounted) return;
+    if (result == null || !mounted) return;
 
-    await settingsStore.saveApiBaseUrl(newUrl);
-    apiClient.updateBaseUrl(newUrl);
-    await realtimeService.updateApiBaseUrl(newUrl);
+    await settingsStore.saveServerLocked(result.locked);
+    await settingsStore.saveApiBaseUrl(result.url);
+    apiClient.updateBaseUrl(result.url);
+    await realtimeService.updateApiBaseUrl(result.url);
     if (!mounted) return;
 
-    setState(() {});
-    ScaffoldMessenger.of(context)
-        .showSnackBar(const SnackBar(content: Text('Alamat server disimpan.')));
+    setState(() => _serverLocked = result.locked);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          result.locked
+              ? 'Server dikunci ke endpoint default.'
+              : 'Alamat server disimpan.',
+        ),
+      ),
+    );
   }
 
   Future<void> _submit() async {
@@ -250,17 +276,54 @@ class _LoginScreenState extends State<LoginScreen> {
                       if (AppConfig.allowServerSwitch)
                         TextButton.icon(
                           onPressed: _editServer,
-                          icon: const Icon(Icons.dns_outlined, size: 18),
+                          icon: Icon(
+                            _serverLocked
+                                ? Icons.lock_outline_rounded
+                                : Icons.lock_open_rounded,
+                            size: 18,
+                          ),
                           label: const Text('Server'),
                         ),
-                      Text(
-                        ServerConfig.displayLabel(apiClient.baseUrl),
-                        textAlign: TextAlign.center,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: context.appTextMuted,
-                        ),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Flexible(
+                            child: Text(
+                              ServerConfig.displayLabel(apiClient.baseUrl),
+                              textAlign: TextAlign.center,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: context.appTextMuted,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: _serverLocked
+                                  ? AppColors.primary.withValues(alpha: 0.12)
+                                  : theme.colorScheme.surfaceContainerHighest,
+                              borderRadius: BorderRadius.circular(
+                                AppSpacing.radiusPill,
+                              ),
+                            ),
+                            child: Text(
+                              _serverLocked ? 'Terkunci' : 'Dapat diedit',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                fontSize: 10,
+                                color: _serverLocked
+                                    ? AppColors.primary
+                                    : context.appTextSecondary,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),

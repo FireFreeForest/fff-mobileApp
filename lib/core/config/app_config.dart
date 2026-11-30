@@ -1,11 +1,12 @@
-import 'package:flutter/foundation.dart';
-
 class AppConfig {
   const AppConfig._();
 
+  static const String productionApiBaseUrl =
+      'https://api.firefreeforest.web.id';
+
   static const String apiBaseUrl = String.fromEnvironment(
     'API_BASE_URL',
-    defaultValue: 'http://10.0.2.2:8080',
+    defaultValue: productionApiBaseUrl,
   );
 
   static const String provisioningBaseUrl = String.fromEnvironment(
@@ -20,11 +21,11 @@ class AppConfig {
 
   static const bool allowServerSwitch = bool.fromEnvironment(
     'ALLOW_SERVER_SWITCH',
-    defaultValue: kDebugMode,
+    defaultValue: true,
   );
 
   static const int smokeThresholdAdc = 500;
-  static const int smokeMaxAdc = 4095;
+  static const int smokeMaxAdc = 1024;
 
   static String get normalizedApiBaseUrl {
     if (apiBaseUrl.endsWith('/')) {
