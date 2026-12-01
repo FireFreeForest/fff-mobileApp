@@ -39,6 +39,8 @@ enum FireAlertChannel {
     importance: Importance.max,
     playSound: true,
     sound: RawResourceAndroidNotificationSound(sound),
+    enableVibration: true,
+    showBadge: true,
   );
 
   static FireAlertChannel fromEventType(String? eventType) {
@@ -57,12 +59,19 @@ enum FireAlertChannel {
 }
 
 class LocalNotificationService {
-  final FlutterLocalNotificationsPlugin _plugin =
-      FlutterLocalNotificationsPlugin();
+  LocalNotificationService({FlutterLocalNotificationsPlugin? plugin})
+    : _plugin = plugin ?? FlutterLocalNotificationsPlugin(),
+      _nextId = DateTime.now().millisecondsSinceEpoch & 0x7fffffff;
+
+  final FlutterLocalNotificationsPlugin _plugin;
+  int _nextId;
+  bool _initialized = false;
 
   Future<void> initialize({
-    required void Function(String? payload) onNotificationTap,
+    void Function(String? payload)? onNotificationTap,
   }) async {
+    if (_initialized) return;
+
     const androidSettings = AndroidInitializationSettings(
       '@drawable/ic_stat_notification',
     );
@@ -70,7 +79,7 @@ class LocalNotificationService {
     await _plugin.initialize(
       settings: const InitializationSettings(android: androidSettings),
       onDidReceiveNotificationResponse: (response) {
-        onNotificationTap(response.payload);
+        onNotificationTap?.call(response.payload);
       },
     );
 
@@ -82,14 +91,31 @@ class LocalNotificationService {
     for (final channel in FireAlertChannel.values) {
       await androidPlugin?.createNotificationChannel(channel.androidChannel);
     }
+    _initialized = true;
   }
 
-  Future<void> requestPermission() async {
-    await _plugin
+  Future<bool?> requestPermission() async {
+    return _plugin
         .resolvePlatformSpecificImplementation<
           AndroidFlutterLocalNotificationsPlugin
         >()
         ?.requestNotificationsPermission();
+  }
+
+  Future<bool?> areNotificationsEnabled() async {
+    return _plugin
+        .resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin
+        >()
+        ?.areNotificationsEnabled();
+  }
+
+  Future<String?> getLaunchNotificationPayload() async {
+    final details = await _plugin.getNotificationAppLaunchDetails();
+    if (details?.didNotificationLaunchApp ?? false) {
+      return details?.notificationResponse?.payload;
+    }
+    return null;
   }
 
   Future<void> show({
@@ -97,6 +123,7 @@ class LocalNotificationService {
     required String body,
     String? eventType,
     String? payload,
+    int? id,
   }) async {
     final channel = FireAlertChannel.fromEventType(eventType);
     final androidDetails = AndroidNotificationDetails(
@@ -104,18 +131,35 @@ class LocalNotificationService {
       channel.name,
       channelDescription: channel.description,
       importance: Importance.max,
-      priority: Priority.high,
+      priority: Priority.max,
       playSound: true,
       sound: RawResourceAndroidNotificationSound(channel.sound),
       icon: '@drawable/ic_stat_notification',
+      ticker: title,
+      visibility: NotificationVisibility.public,
+      category: channel == FireAlertChannel.fire
+          ? AndroidNotificationCategory.alarm
+          : AndroidNotificationCategory.status,
+      styleInformation: BigTextStyleInformation(body),
+      channelShowBadge: true,
+      enableVibration: true,
     );
 
+    final notificationId = id ?? _allocateNotificationId();
     await _plugin.show(
-      id: DateTime.now().millisecondsSinceEpoch ~/ 1000,
+      id: notificationId,
       title: title,
       body: body,
       notificationDetails: NotificationDetails(android: androidDetails),
       payload: payload,
     );
+  }
+
+  int _allocateNotificationId() {
+    _nextId = (_nextId + 1) & 0x7fffffff;
+    if (_nextId == 0) {
+      _nextId = 1;
+    }
+    return _nextId;
   }
 }

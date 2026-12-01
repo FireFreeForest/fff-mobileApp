@@ -6,6 +6,7 @@ import '../../models/user.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/theme_controller.dart';
+import '../../services/fcm_service.dart';
 import '../../shared/widgets/surface_card.dart';
 import '../../shared/widgets/app_header.dart';
 import '../../state/auth_controller.dart';
@@ -18,6 +19,78 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
+  FcmService? _maybeFcmService(BuildContext context) {
+    try {
+      return Provider.of<FcmService>(context, listen: false);
+    } on ProviderNotFoundException {
+      return null;
+    }
+  }
+
+  Widget _buildNotificationTile(BuildContext context, FcmService? fcmService) {
+    if (fcmService == null) {
+      return ListTile(
+        leading: Icon(
+          Icons.notifications_none_rounded,
+          color: context.appTextSecondary,
+        ),
+        title: const Text('Notifikasi peringatan'),
+        subtitle: const Text('Token FCM didaftarkan otomatis setelah masuk.'),
+        trailing: const Icon(
+          Icons.check_circle_outline_rounded,
+          color: AppColors.success,
+          size: 20,
+        ),
+      );
+    }
+
+    return ValueListenableBuilder<FcmNotificationStatus>(
+      valueListenable: fcmService.statusNotifier,
+      builder: (context, status, _) {
+        final permissionDenied =
+            status.permissionGranted == false ||
+            status.osNotificationsEnabled == false;
+        final String subtitle;
+        final IconData trailingIcon;
+        final Color trailingColor;
+
+        if (status.isReady) {
+          subtitle = 'Izin aktif dan token FCM terdaftar di server.';
+          trailingIcon = Icons.check_circle_outline_rounded;
+          trailingColor = AppColors.success;
+        } else if (permissionDenied) {
+          subtitle =
+              'Izin notifikasi belum aktif. Ketuk untuk mengaktifkan pop-up.';
+          trailingIcon = Icons.notifications_off_outlined;
+          trailingColor = AppColors.warning;
+        } else if (status.lastError != null && status.lastError!.isNotEmpty) {
+          subtitle =
+              'Sinkronisasi token FCM gagal. Ketuk untuk coba lagi.';
+          trailingIcon = Icons.error_outline_rounded;
+          trailingColor = AppColors.danger;
+        } else {
+          subtitle =
+              'Menunggu sinkronisasi token FCM. Ketuk untuk periksa ulang.';
+          trailingIcon = Icons.sync_rounded;
+          trailingColor = AppColors.warning;
+        }
+
+        return ListTile(
+          leading: Icon(
+            Icons.notifications_none_rounded,
+            color: context.appTextSecondary,
+          ),
+          title: const Text('Notifikasi peringatan'),
+          subtitle: Text(subtitle),
+          trailing: Icon(trailingIcon, color: trailingColor, size: 20),
+          onTap: status.isReady
+              ? null
+              : () => fcmService.requestPermissionsAndRefresh(),
+        );
+      },
+    );
+  }
+
   Future<void> _confirmLogout(BuildContext context) async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -228,21 +301,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               type: MaterialType.transparency,
               child: Column(
                 children: [
-                  ListTile(
-                    leading: Icon(
-                      Icons.notifications_none_rounded,
-                      color: context.appTextSecondary,
-                    ),
-                    title: const Text('Notifikasi peringatan'),
-                    subtitle: const Text(
-                      'Token FCM didaftarkan otomatis setelah masuk.',
-                    ),
-                    trailing: const Icon(
-                      Icons.check_circle_outline_rounded,
-                      color: AppColors.success,
-                      size: 20,
-                    ),
-                  ),
+                  _buildNotificationTile(context, _maybeFcmService(context)),
                   const Divider(),
                   if (auth.user?.role == UserRole.admin)
                     ListTile(

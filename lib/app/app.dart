@@ -18,7 +18,7 @@ class App extends StatefulWidget {
   State<App> createState() => _AppState();
 }
 
-class _AppState extends State<App> {
+class _AppState extends State<App> with WidgetsBindingObserver {
   late final GoRouter _router;
   late final FcmService _fcmService;
   late final AuthController _authController;
@@ -29,6 +29,7 @@ class _AppState extends State<App> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
 
     _authController = context.read<AuthController>();
     _fcmService = context.read<FcmService>();
@@ -39,6 +40,22 @@ class _AppState extends State<App> {
     _authListener = _handleAuthChanged;
     _authController.addListener(_authListener);
     _handleAuthChanged();
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(_fcmService.requestPermissionsAndRefresh());
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(
+        _fcmService.onAppResumed(
+          isAuthenticated: _authController.isAuthenticated,
+        ),
+      );
+    }
   }
 
   void _handleDeviceTap(String deviceId) {
@@ -73,6 +90,7 @@ class _AppState extends State<App> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _authController.removeListener(_authListener);
     _deviceTapSubscription?.cancel();
     unawaited(_realtimeService.stop());
