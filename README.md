@@ -19,7 +19,7 @@ Aplikasi Android Flutter untuk pemantauan deteksi dini kebakaran hutan. Aplikasi
 - Provisioning node baru melalui SoftAP: ID dibuat backend, nama lokasi diisi otomatis dari peta.
 - Update realtime melalui WebSocket.
 - Push notification FCM dan notifikasi lokal dengan channel/suara per jenis event.
-- Pengaturan server backend saat mode debug; server produksi di-bake saat build release.
+- Konfigurasi endpoint backend melalui file `.env` / `--dart-define` tanpa hardcoded URL.
 
 ## Kebutuhan
 
@@ -31,12 +31,15 @@ Aplikasi Android Flutter untuk pemantauan deteksi dini kebakaran hutan. Aplikasi
 
 ## Menjalankan Aplikasi
 
+Salin `.env.example` menjadi `.env` lalu isi `API_BASE_URL` (file `.env` otomatis di-ignore oleh Git):
+
 ```bash
+cp .env.example .env
 flutter pub get
-flutter run
+flutter run --dart-define-from-file=.env
 ```
 
-Default API untuk emulator Android adalah `http://10.0.2.2:8080`. Untuk perangkat fisik, gunakan IP LAN mesin backend:
+Atau langsung lewat `--dart-define`:
 
 ```bash
 flutter run --dart-define=API_BASE_URL=http://192.168.1.12:8080
@@ -46,12 +49,9 @@ Konfigurasi build-time lain:
 
 | Variable | Default | Fungsi |
 | --- | --- | --- |
-| `API_BASE_URL` | `http://10.0.2.2:8080` | Base URL REST API dan WebSocket |
+| `API_BASE_URL` | `(kosong, wajib diset via .env / --dart-define)` | Base URL REST API dan WebSocket |
 | `PROVISIONING_BASE_URL` | `http://192.168.4.1` | Alamat SoftAP perangkat untuk provisioning |
 | `REGION_LABEL` | `Wilayah pemantauan` | Subtitle wilayah pada layar analitik |
-| `ALLOW_SERVER_SWITCH` | `true` di debug, `false` di release | Menampilkan menu ganti server backend |
-
-Di debug, server bisa diganti dari layar login atau pengaturan. Di release, nilai `ALLOW_SERVER_SWITCH` default `false`, sehingga URL hasil build dipakai langsung dan menu ganti server disembunyikan.
 
 ## Alur Tambah Node
 
@@ -67,12 +67,10 @@ Versi firmware tidak diisi atau dikirim dari aplikasi mobile. Rencana Phase 2: f
 ## Build Release
 
 ```bash
-flutter build apk --release \
-  --dart-define=API_BASE_URL=https://api.domain.com
+flutter build apk --release --dart-define-from-file=.env
 
 # Untuk Play Store
-flutter build appbundle --release \
-  --dart-define=API_BASE_URL=https://api.domain.com
+flutter build appbundle --release --dart-define-from-file=.env
 ```
 
 Build release memakai `android/key.properties` jika tersedia. Salin `android/key.properties.example`, isi path keystore dan password, lalu pastikan file tersebut tidak masuk repository. Tanpa file itu, build tetap berjalan tetapi memakai signing debug dan tidak layak untuk distribusi produksi.

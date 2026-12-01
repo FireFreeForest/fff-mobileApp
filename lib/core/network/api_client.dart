@@ -14,7 +14,7 @@ class ApiClient {
     required String baseUrl,
     required this._tokenStore,
     http.Client? httpClient,
-  }) : _baseUrl = ServerConfig.normalize(baseUrl),
+  }) : _baseUrl = baseUrl.trim().isEmpty ? '' : ServerConfig.normalize(baseUrl),
        _httpClient = httpClient ?? http.Client();
 
   String _baseUrl;
@@ -22,12 +22,15 @@ class ApiClient {
   final http.Client _httpClient;
 
   String get baseUrl => _baseUrl;
+  bool get isConfigured => _baseUrl.isNotEmpty;
 
   Future<bool>? _refreshFuture;
   void Function()? onUnauthorized;
 
   void updateBaseUrl(String baseUrl) {
-    final normalized = ServerConfig.normalize(baseUrl);
+    final normalized = baseUrl.trim().isEmpty
+        ? ''
+        : ServerConfig.normalize(baseUrl);
     if (normalized == _baseUrl) return;
     _baseUrl = normalized;
     _refreshFuture = null;
@@ -384,6 +387,12 @@ class ApiClient {
   }
 
   Uri _buildUri(String path, Map<String, String>? query) {
+    if (_baseUrl.isEmpty) {
+      throw const ApiException(
+        'Endpoint server belum dikonfigurasi. Jalankan build dengan API_BASE_URL.',
+        code: 'missing_api_base_url',
+      );
+    }
     final normalizedPath = path.startsWith('/') ? path : '/$path';
     final uri = Uri.parse('$_baseUrl$normalizedPath');
     if (query == null || query.isEmpty) {

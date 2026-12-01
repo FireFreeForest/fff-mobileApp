@@ -19,7 +19,11 @@ Future<void> showEventDetailSheet(
 }) {
   return showModalBottomSheet<void>(
     context: context,
+    useRootNavigator: true,
+    useSafeArea: true,
     isScrollControlled: true,
+    isDismissible: true,
+    enableDrag: true,
     backgroundColor: Colors.transparent,
     builder: (context) {
       return EventDetailSheet(
@@ -121,6 +125,10 @@ class _EventDetailSheetState extends State<EventDetailSheet> {
     }
   }
 
+  void _close() {
+    Navigator.of(context).maybePop();
+  }
+
   @override
   Widget build(BuildContext context) {
     final auth = context.watch<AuthController>();
@@ -134,53 +142,91 @@ class _EventDetailSheetState extends State<EventDetailSheet> {
         auth.canOperate && event.status == EventStatus.active;
     final canResolve = auth.canResolve && event.status != EventStatus.resolved;
 
-    return SafeArea(
-      top: false,
-      child: Container(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(context).height * 0.86,
-        ),
-        decoration: BoxDecoration(
-          color: context.appBackground,
-          borderRadius: BorderRadius.vertical(
-            top: Radius.circular(AppSpacing.radiusLg),
-          ),
-        ),
-        child: SingleChildScrollView(
-          padding: EdgeInsets.fromLTRB(
-            AppSpacing.xl,
-            AppSpacing.sm,
-            AppSpacing.xl,
-            AppSpacing.xl + MediaQuery.viewInsetsOf(context).bottom,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Center(
-                child: Container(
-                  width: 40,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: context.appBorder,
-                    borderRadius: BorderRadius.circular(AppSpacing.radiusPill),
-                  ),
-                ),
+    return PopScope(
+      canPop: true,
+      child: DraggableScrollableSheet(
+        initialChildSize: 0.82,
+        minChildSize: 0.42,
+        maxChildSize: 0.94,
+        expand: false,
+        shouldCloseOnMinExtent: true,
+        builder: (context, scrollController) {
+          return Container(
+            decoration: BoxDecoration(
+              color: context.appBackground,
+              borderRadius: BorderRadius.vertical(
+                top: Radius.circular(AppSpacing.radiusLg),
               ),
-              const SizedBox(height: AppSpacing.lg),
-              Row(
+            ),
+            child: SafeArea(
+              top: false,
+              child: Column(
                 children: [
-                  Expanded(
-                    child: Text(
-                      'Detail Kejadian',
-                      style: Theme.of(context).textTheme.titleLarge,
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      AppSpacing.xl,
+                      AppSpacing.sm,
+                      AppSpacing.md,
+                      AppSpacing.sm,
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Center(
+                          child: Container(
+                            width: 40,
+                            height: 4,
+                            decoration: BoxDecoration(
+                              color: context.appBorder,
+                              borderRadius: BorderRadius.circular(
+                                AppSpacing.radiusPill,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: AppSpacing.md),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                'Detail Kejadian',
+                                style: Theme.of(context).textTheme.titleLarge,
+                              ),
+                            ),
+                            const SizedBox(width: AppSpacing.xs),
+                            _StatusChip(status: event.status),
+                            const SizedBox(width: AppSpacing.xs),
+                            IconButton(
+                              onPressed: _close,
+                              tooltip: 'Tutup detail kejadian',
+                              visualDensity: VisualDensity.compact,
+                              style: IconButton.styleFrom(
+                                backgroundColor: context.appSurface,
+                                foregroundColor: context.appTextPrimary,
+                              ),
+                              icon: const Icon(Icons.close_rounded, size: 18),
+                            ),
+                          ],
+                        ),
+                      ],
                     ),
                   ),
-                  _StatusChip(status: event.status),
-                ],
-              ),
-              const SizedBox(height: AppSpacing.lg),
-              Container(
+                  const Divider(height: 1),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      controller: scrollController,
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: EdgeInsets.fromLTRB(
+                        AppSpacing.xl,
+                        AppSpacing.md,
+                        AppSpacing.xl,
+                        AppSpacing.xl + MediaQuery.viewInsetsOf(context).bottom,
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Container(
                 width: double.infinity,
                 padding: const EdgeInsets.all(AppSpacing.lg),
                 decoration: BoxDecoration(
@@ -384,9 +430,15 @@ class _EventDetailSheetState extends State<EventDetailSheet> {
                       : 'Hanya petugas yang dapat menindaklanjuti kejadian.',
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
-            ],
-          ),
-        ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
       ),
     );
   }

@@ -50,5 +50,10 @@ app.*.map.json
 # Local scratch/export files
 /code.txt
 
+# Environment files
+.env
+.env.*
+!.env.example
+
 # Android Gradle build output
 /android/build/

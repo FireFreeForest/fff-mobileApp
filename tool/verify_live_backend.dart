@@ -4,11 +4,20 @@ import 'dart:io';
 
 import 'package:http/http.dart' as http;
 
-const String _defaultBaseUrl = 'https://api.firefreeforest.web.id';
-
 Future<void> main(List<String> args) async {
-  final baseUrl = (Platform.environment['FFF_API_BASE_URL'] ?? _defaultBaseUrl)
-      .replaceAll(RegExp(r'/+$'), '');
+  final rawBaseUrl =
+      (Platform.environment['FFF_API_BASE_URL'] ??
+              Platform.environment['API_BASE_URL'] ??
+              '')
+          .trim();
+  if (rawBaseUrl.isEmpty) {
+    stderr.writeln(
+      'Set FFF_API_BASE_URL or API_BASE_URL in the environment before running.',
+    );
+    exitCode = 64;
+    return;
+  }
+  final baseUrl = rawBaseUrl.replaceAll(RegExp(r'/+$'), '');
   final email = Platform.environment['FFF_TEST_EMAIL']?.trim() ?? '';
   final password = Platform.environment['FFF_TEST_PASSWORD'] ?? '';
   final customPrompt = Platform.environment['FFF_AI_PROMPT']?.trim();

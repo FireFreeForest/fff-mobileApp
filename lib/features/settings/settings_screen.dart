@@ -2,17 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../core/config/app_config.dart';
-import '../../core/network/api_client.dart';
-import '../../core/storage/app_settings_store.dart';
 import '../../models/user.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/theme_controller.dart';
-import '../../shared/widgets/server_settings_dialog.dart';
 import '../../shared/widgets/surface_card.dart';
 import '../../shared/widgets/app_header.dart';
-import '../../services/realtime_service.dart';
 import '../../state/auth_controller.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -23,62 +18,6 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  bool _serverLocked = true;
-
-  @override
-  void initState() {
-    super.initState();
-    _loadServerLock();
-  }
-
-  Future<void> _loadServerLock() async {
-    try {
-      final locked = await context.read<AppSettingsStore>().readServerLocked();
-      if (!mounted) return;
-      setState(() => _serverLocked = locked);
-    } catch (_) {}
-  }
-
-  Future<void> _editServer(BuildContext context) async {
-    final apiClient = context.read<ApiClient>();
-    final settingsStore = context.read<AppSettingsStore>();
-    final realtimeService = context.read<RealtimeService>();
-    final auth = context.read<AuthController>();
-    final previousUrl = apiClient.baseUrl;
-
-    final result = await showDialog<ServerSettingsResult>(
-      context: context,
-      builder: (_) => ServerSettingsDialog(
-        currentUrl: previousUrl,
-        initialLocked: _serverLocked,
-      ),
-    );
-    if (result == null) return;
-
-    final urlChanged = result.url != previousUrl;
-    if (urlChanged && auth.isAuthenticated) {
-      await auth.resetSessionForServerChange();
-    }
-    await settingsStore.saveServerLocked(result.locked);
-    await settingsStore.saveApiBaseUrl(result.url);
-    apiClient.updateBaseUrl(result.url);
-    await realtimeService.updateApiBaseUrl(result.url);
-
-    if (!context.mounted) return;
-    setState(() => _serverLocked = result.locked);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          urlChanged
-              ? 'Server diubah. Silakan masuk kembali.'
-              : result.locked
-              ? 'Server dikunci ke endpoint default.'
-              : 'Kunci server dibuka. URL dapat diedit.',
-        ),
-      ),
-    );
-  }
-
   Future<void> _confirmLogout(BuildContext context) async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -285,79 +224,57 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const SizedBox(height: AppSpacing.sm),
           SurfaceCard(
             padding: EdgeInsets.zero,
-            child: Column(
-              children: [
-                ListTile(
-                  leading: Icon(
-                    Icons.notifications_none_rounded,
-                    color: context.appTextSecondary,
-                  ),
-                  title: const Text('Notifikasi peringatan'),
-                  subtitle: const Text(
-                    'Token FCM didaftarkan otomatis setelah masuk.',
-                  ),
-                  trailing: const Icon(
-                    Icons.check_circle_outline_rounded,
-                    color: AppColors.success,
-                    size: 20,
-                  ),
-                ),
-                const Divider(),
-                if (auth.user?.role == UserRole.admin)
+            child: Material(
+              type: MaterialType.transparency,
+              child: Column(
+                children: [
                   ListTile(
                     leading: Icon(
-                      Icons.manage_accounts_outlined,
+                      Icons.notifications_none_rounded,
                       color: context.appTextSecondary,
                     ),
-                    title: const Text('Kelola pengguna'),
-                    subtitle: const Text('Admin, petugas, dan viewer'),
-                    trailing: const Icon(Icons.chevron_right_rounded),
-                    onTap: () => context.push('/settings/users'),
-                  ),
-                if (auth.user?.role == UserRole.admin) const Divider(),
-                if (AppConfig.allowServerSwitch) ...[
-                  ListTile(
-                    leading: Icon(
-                      _serverLocked
-                          ? Icons.lock_outline_rounded
-                          : Icons.lock_open_rounded,
-                      color: _serverLocked
-                          ? AppColors.primary
-                          : context.appTextSecondary,
+                    title: const Text('Notifikasi peringatan'),
+                    subtitle: const Text(
+                      'Token FCM didaftarkan otomatis setelah masuk.',
                     ),
-                    title: const Text('Server backend'),
-                    subtitle: Text(
-                      '${context.read<ApiClient>().baseUrl} · ${_serverLocked ? 'Terkunci' : 'Dapat diedit'}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    trailing: Icon(
-                      Icons.edit_outlined,
-                      color: context.appTextSecondary,
+                    trailing: const Icon(
+                      Icons.check_circle_outline_rounded,
+                      color: AppColors.success,
                       size: 20,
                     ),
-                    onTap: () => _editServer(context),
                   ),
                   const Divider(),
-                ],
-                ListTile(
-                  leading: const Icon(
-                    Icons.logout_rounded,
-                    color: AppColors.danger,
-                  ),
-                  title: Text(
-                    'Keluar',
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: AppColors.danger,
-                      fontWeight: FontWeight.w600,
+                  if (auth.user?.role == UserRole.admin)
+                    ListTile(
+                      leading: Icon(
+                        Icons.manage_accounts_outlined,
+                        color: context.appTextSecondary,
+                      ),
+                      title: const Text('Kelola pengguna'),
+                      subtitle: const Text('Admin, petugas, dan viewer'),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () => context.push('/settings/users'),
                     ),
+                  if (auth.user?.role == UserRole.admin) const Divider(),
+                  ListTile(
+                    leading: const Icon(
+                      Icons.logout_rounded,
+                      color: AppColors.danger,
+                    ),
+                    title: Text(
+                      'Keluar',
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: AppColors.danger,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    subtitle: const Text(
+                      'Hapus sesi dan token notifikasi dari perangkat ini.',
+                    ),
+                    onTap: auth.isLoading ? null : () => _confirmLogout(context),
                   ),
-                  subtitle: const Text(
-                    'Hapus sesi dan token notifikasi dari perangkat ini.',
-                  ),
-                  onTap: auth.isLoading ? null : () => _confirmLogout(context),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
           const SizedBox(height: AppSpacing.xl),

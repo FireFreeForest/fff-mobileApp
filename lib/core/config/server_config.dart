@@ -1,56 +1,5 @@
-class ServerPreset {
-  const ServerPreset({
-    required this.id,
-    required this.label,
-    required this.url,
-    required this.description,
-  });
-
-  final String id;
-  final String label;
-  final String url;
-  final String description;
-}
-
 class ServerConfig {
   const ServerConfig._();
-
-  static const String customPresetId = 'custom';
-
-  static const List<ServerPreset> presets = [
-    ServerPreset(
-      id: 'production',
-      label: 'Server Publik (Default)',
-      url: 'https://api.firefreeforest.web.id',
-      description: 'API resmi Fire Free Forest',
-    ),
-    ServerPreset(
-      id: 'emulator',
-      label: 'Emulator Android (Lokal)',
-      url: 'http://10.0.2.2:8080',
-      description: 'Backend lokal via Android emulator',
-    ),
-    ServerPreset(
-      id: 'localhost',
-      label: 'Localhost',
-      url: 'http://localhost:8080',
-      description: 'Backend lokal di perangkat yang sama',
-    ),
-  ];
-
-  static String? matchPresetId(String rawUrl) {
-    try {
-      final normalized = normalize(rawUrl);
-      for (final preset in presets) {
-        if (normalize(preset.url) == normalized) {
-          return preset.id;
-        }
-      }
-    } on FormatException {
-      return customPresetId;
-    }
-    return customPresetId;
-  }
 
   static String normalize(String raw) {
     var value = raw.trim();
@@ -118,6 +67,7 @@ class ServerConfig {
     try {
       return normalize(raw ?? fallback);
     } on FormatException {
+      if (fallback.trim().isEmpty) return '';
       return normalize(fallback);
     }
   }

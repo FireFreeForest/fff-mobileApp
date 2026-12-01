@@ -90,6 +90,7 @@ class _StatusScreenState extends State<StatusScreen>
   String _searchQuery = '';
   bool _showSearch = false;
   bool _loading = true;
+  bool _mapReady = false;
   bool _hasFitted = false;
   bool _zoomAutoLabels = false;
   bool? _labelOverride;
@@ -174,6 +175,7 @@ class _StatusScreenState extends State<StatusScreen>
         _selected = updated;
       }
     });
+    _tryInitialAutoFit();
   }
 
   List<DeviceStatus> get _visibleStatuses {
@@ -211,7 +213,6 @@ class _StatusScreenState extends State<StatusScreen>
       statuses.sort(_compareStatuses);
 
       if (!mounted || generation != _loadGeneration) return;
-      var shouldFit = false;
       var selectionLost = false;
       setState(() {
         _statuses = statuses;
@@ -236,16 +237,12 @@ class _StatusScreenState extends State<StatusScreen>
 
         selectionLost =
             (selectedCode != null || selectedUuid != null) && _selected == null;
-        shouldFit = !_hasFitted && _locatedStatuses.isNotEmpty;
       });
 
       if (selectionLost) {
         _animateSheet(_sheetCollapsed);
       }
-      if (shouldFit) {
-        _hasFitted = true;
-        WidgetsBinding.instance.addPostFrameCallback((_) => _fitNodes());
-      }
+      _tryInitialAutoFit();
     } on ApiException catch (error) {
       if (!mounted || generation != _loadGeneration) return;
       setState(() {
@@ -298,7 +295,43 @@ class _StatusScreenState extends State<StatusScreen>
     });
   }
 
-  void _animateCameraTo(LatLng target, double targetZoom) {
+  void _handleMapReady() {
+    _mapReady = true;
+    _tryInitialAutoFit();
+  }
+
+  void _tryInitialAutoFit() {
+    if (!mounted || _hasFitted || !_mapReady) return;
+    if (_locatedStatuses.isEmpty) return;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _hasFitted || !_mapReady) return;
+      if (_locatedStatuses.isEmpty) return;
+      if (_fitNodes()) {
+        _hasFitted = true;
+      }
+    });
+  }
+
+  EdgeInsets _fitBoundsPadding(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
+    final mediaPadding = MediaQuery.paddingOf(context);
+    final topBarEstimate = mediaPadding.top + (_showSearch ? 172.0 : 124.0);
+    final bottomSheetEstimate = size.height * _sheetCollapsed + 24.0;
+    final maxVerticalTotal = size.height * 0.62;
+    var top = topBarEstimate.clamp(64.0, size.height * 0.32);
+    var bottom = bottomSheetEstimate.clamp(72.0, size.height * 0.34);
+    if (top + bottom > maxVerticalTotal) {
+      final scale = maxVerticalTotal / (top + bottom);
+      top *= scale;
+      bottom *= scale;
+    }
+    final left = (size.width * 0.11).clamp(24.0, 56.0);
+    final right = (size.width * 0.15).clamp(28.0, 68.0);
+    return EdgeInsets.fromLTRB(left, top, right, bottom);
+  }
+
+  bool _animateCameraTo(LatLng target, double targetZoom) {
     try {
       final camera = _mapController.camera;
       final startLat = camera.center.latitude;
@@ -328,18 +361,22 @@ class _StatusScreenState extends State<StatusScreen>
       _cameraAnimController.forward().whenCompleteOrCancel(() {
         _cameraAnimController.removeListener(listener);
       });
+      return true;
     } catch (_) {
       try {
         _mapController.move(target, targetZoom);
-      } catch (_) {}
+        return true;
+      } catch (_) {
+        return false;
+      }
     }
   }
 
-  void _fitNodes() {
+  bool _fitNodes() {
     final located = _locatedStatuses;
     if (located.isEmpty) {
       _animateCameraTo(_defaultCenter, _defaultZoom);
-      return;
+      return false;
     }
 
     final points = located
@@ -349,20 +386,28 @@ class _StatusScreenState extends State<StatusScreen>
         .toList();
 
     if (points.length == 1) {
-      _animateCameraTo(points.first, 12.5);
-      return;
+      return _animateCameraTo(points.first, 12.0);
+    }
+
+    final bounds = LatLngBounds.fromPoints(points);
+    if ((bounds.north - bounds.south).abs() < 1e-6 &&
+        (bounds.east - bounds.west).abs() < 1e-6) {
+      return _animateCameraTo(points.first, 12.0);
     }
 
     try {
       _cameraAnimController.stop();
       _mapController.fitCamera(
         CameraFit.bounds(
-          bounds: LatLngBounds.fromPoints(points),
-          padding: const EdgeInsets.fromLTRB(48, 195, 68, 260),
-          maxZoom: 13.5,
+          bounds: bounds,
+          padding: _fitBoundsPadding(context),
+          maxZoom: 12.0,
         ),
       );
-    } catch (_) {}
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   void _zoomBy(double delta) {
@@ -553,6 +598,7 @@ class _StatusScreenState extends State<StatusScreen>
                 interactionOptions: const InteractionOptions(
                   flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
                 ),
+                onMapReady: _handleMapReady,
                 onPositionChanged: _handlePositionChanged,
                 onTap: (_, _) {
                   if (_selected != null) {

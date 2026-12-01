@@ -11,7 +11,9 @@ import '../models/realtime_event.dart';
 
 class RealtimeService {
   RealtimeService({required ApiClient apiClient, required String apiBaseUrl})
-    : _apiBaseUrl = ServerConfig.normalize(apiBaseUrl) {
+    : _apiBaseUrl = apiBaseUrl.trim().isEmpty
+          ? ''
+          : ServerConfig.normalize(apiBaseUrl) {
     _apiClient = apiClient;
   }
 
@@ -32,7 +34,9 @@ class RealtimeService {
   Stream<RealtimeEvent> get events => _events.stream;
 
   Future<void> updateApiBaseUrl(String apiBaseUrl) async {
-    final normalized = ServerConfig.normalize(apiBaseUrl);
+    final normalized = apiBaseUrl.trim().isEmpty
+        ? ''
+        : ServerConfig.normalize(apiBaseUrl);
     if (normalized == _apiBaseUrl) return;
     _apiBaseUrl = normalized;
     if (_started) {
@@ -42,7 +46,7 @@ class RealtimeService {
   }
 
   Future<void> start() async {
-    if (_started) return;
+    if (_started || _apiBaseUrl.isEmpty) return;
     _started = true;
     _attempt = 0;
     await _connect(++_generation);

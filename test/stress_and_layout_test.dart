@@ -28,13 +28,11 @@ import 'package:firefreeforest/models/token_pair.dart';
 import 'package:firefreeforest/models/user.dart';
 import 'package:firefreeforest/services/realtime_service.dart';
 import 'package:firefreeforest/services/realtime_updater.dart';
-import 'package:firefreeforest/shared/widgets/server_settings_dialog.dart';
 import 'package:firefreeforest/state/auth_controller.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:http/http.dart' as http;
-import 'package:http/testing.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:provider/provider.dart';
 
@@ -79,7 +77,7 @@ class _FakeAuthController extends ChangeNotifier implements AuthController {
   User? get user => const User(
     id: 'user-1',
     name: 'Petugas Lapangan',
-    email: 'petugas@firefreeforest.web.id',
+    email: 'petugas@example.com',
     role: UserRole.petugas,
     isActive: true,
   );
@@ -180,7 +178,7 @@ void main() {
         );
 
         final apiClient = ApiClient(
-          baseUrl: 'https://api.firefreeforest.web.id',
+          baseUrl: 'https://api.example.com',
           tokenStore: tokenStore,
           httpClient: client,
         );
@@ -259,7 +257,7 @@ void main() {
         );
 
         final apiClient = ApiClient(
-          baseUrl: 'https://api.firefreeforest.web.id',
+          baseUrl: 'https://api.example.com',
           tokenStore: tokenStore,
           httpClient: client,
         );
@@ -435,7 +433,7 @@ void main() {
         );
 
         final apiClient = ApiClient(
-          baseUrl: 'https://api.firefreeforest.web.id',
+          baseUrl: 'https://api.example.com',
           tokenStore: tokenStore,
           httpClient: client,
         );
@@ -526,7 +524,7 @@ void main() {
             content: '''
 # Ringkasan Lapangan
 - **Node FFF-01**: Aman (`smoke=120`)
-- URL Log: https://api.firefreeforest.web.id/api/v1/devices/11111111-2222-3333-4444-555555555555/telemetry/device
+- URL Log: https://api.example.com/api/v1/devices/11111111-2222-3333-4444-555555555555/telemetry/device
 
 ```json
 {"battery_percentage": 88, "wifi_rssi": -61}
@@ -633,7 +631,7 @@ void main() {
     );
 
     testWidgets(
-      'EventDetailSheet & ServerSettingsDialog fit 320px @ 1.25x without overflow',
+      'EventDetailSheet fits 320px @ 1.25x without overflow and shows close button',
       (tester) async {
         final eventRepo = _MockEventRepo();
         final event = Event(
@@ -659,14 +657,6 @@ void main() {
         when(() => eventRepo.listTimeline('ev-narrow'))
             .thenAnswer((_) async => Paginated.empty());
 
-        final apiClient = ApiClient(
-          baseUrl: 'https://api.firefreeforest.web.id',
-          tokenStore: _MockTokenStore(),
-          httpClient: MockClient(
-            (_) async => http.Response('{"status":"ok"}', 503),
-          ),
-        );
-
         await pumpNarrow(
           tester,
           MultiProvider(
@@ -675,7 +665,6 @@ void main() {
                 value: _FakeAuthController(),
               ),
               Provider<EventRepository>.value(value: eventRepo),
-              Provider<ApiClient>.value(value: apiClient),
             ],
             child: Scaffold(
               body: EventDetailSheet(
@@ -689,31 +678,16 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('Snapshot Telemetri'), findsOneWidget);
-        expect(tester.takeException(), isNull);
-
-        await pumpNarrow(
-          tester,
-          Provider<ApiClient>.value(
-            value: apiClient,
-            child: const Scaffold(
-              body: ServerSettingsDialog(
-                currentUrl: 'https://api.firefreeforest.web.id',
-              ),
-            ),
-          ),
-        );
-        await tester.pumpAndSettle();
-
-        expect(find.text('Preset server'), findsOneWidget);
+        expect(find.byTooltip('Tutup detail kejadian'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );
 
     testWidgets(
-      'LoginScreen demo banner & expanded credentials fit 320px @ 1.25x without overflow',
+      'LoginScreen fits 320px @ 1.25x dark mode cleanly without demo or server UI',
       (tester) async {
         final apiClient = ApiClient(
-          baseUrl: 'https://api.firefreeforest.web.id',
+          baseUrl: 'https://api.example.com',
           tokenStore: _MockTokenStore(),
         );
         await pumpNarrow(
@@ -733,16 +707,10 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.text('DEMO VERSION · OPEN'), findsOneWidget);
-        expect(tester.takeException(), isNull);
-
-        await tester.ensureVisible(find.text('Lihat kredensial'));
-        await tester.tap(find.text('Lihat kredensial'));
-        await tester.pumpAndSettle();
-        expect(
-          find.text('administrator@firefreeforest.web.id'),
-          findsNWidgets(2),
-        );
+        expect(find.text('Masuk ke pusat pemantauan'), findsOneWidget);
+        expect(find.text('DEMO VERSION · OPEN'), findsNothing);
+        expect(find.text('Akses Demo Terbuka (Sementara)'), findsNothing);
+        expect(find.text('Server'), findsNothing);
         expect(tester.takeException(), isNull);
       },
     );

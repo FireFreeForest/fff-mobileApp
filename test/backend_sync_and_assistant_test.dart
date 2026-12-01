@@ -1,9 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:firefreeforest/app/router.dart';
 import 'package:firefreeforest/core/network/api_client.dart';
 import 'package:firefreeforest/core/network/api_exception.dart';
+import 'package:firefreeforest/core/storage/app_settings_store.dart';
 import 'package:firefreeforest/core/storage/secure_token_store.dart';
+import 'package:firefreeforest/core/theme/theme_controller.dart';
 import 'package:firefreeforest/data/assistant_repository.dart';
 import 'package:firefreeforest/data/command_repository.dart';
 import 'package:firefreeforest/data/dashboard_repository.dart';
@@ -13,6 +16,8 @@ import 'package:firefreeforest/features/analytics/analytics_screen.dart';
 import 'package:firefreeforest/features/assistant/assistant_screen.dart';
 import 'package:firefreeforest/features/history/event_detail_sheet.dart';
 import 'package:firefreeforest/features/nodes/node_detail_screen.dart';
+import 'package:firefreeforest/features/settings/settings_screen.dart';
+import 'package:firefreeforest/features/status/status_screen.dart';
 import 'package:firefreeforest/models/assistant.dart';
 import 'package:firefreeforest/models/command.dart';
 import 'package:firefreeforest/models/dashboard_summary.dart';
@@ -28,6 +33,7 @@ import 'package:firefreeforest/services/realtime_service.dart';
 import 'package:firefreeforest/services/realtime_updater.dart';
 import 'package:firefreeforest/state/auth_controller.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -79,7 +85,7 @@ class _FakeAuthController extends ChangeNotifier implements AuthController {
   User? get user => const User(
     id: 'user-1',
     name: 'Petugas Lapangan',
-    email: 'petugas@firefreeforest.web.id',
+    email: 'petugas@example.com',
     role: UserRole.petugas,
     isActive: true,
   );
@@ -275,7 +281,7 @@ void main() {
         });
 
         final api = ApiClient(
-          baseUrl: 'https://api.firefreeforest.web.id',
+          baseUrl: 'https://api.example.com',
           tokenStore: tokenStore,
           httpClient: client,
         );
@@ -642,7 +648,7 @@ void main() {
         });
 
         final api = ApiClient(
-          baseUrl: 'https://api.firefreeforest.web.id',
+          baseUrl: 'https://api.example.com',
           tokenStore: tokenStore,
           httpClient: client,
         );
@@ -721,7 +727,7 @@ void main() {
       });
 
       final api = ApiClient(
-        baseUrl: 'https://api.firefreeforest.web.id',
+        baseUrl: 'https://api.example.com',
         tokenStore: tokenStore,
         httpClient: client,
       );
@@ -1152,6 +1158,322 @@ void main() {
 
         expect(find.text('Snapshot Telemetri'), findsOneWidget);
         expect(find.text('CMD-ANA-1'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'SettingsScreen hides all server backend configuration UI',
+      (tester) async {
+        final settingsStore = AppSettingsStore();
+        final themeController = ThemeController(settingsStore: settingsStore);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider<AuthController>.value(
+                value: _FakeAuthController(),
+              ),
+              ChangeNotifierProvider<ThemeController>.value(
+                value: themeController,
+              ),
+            ],
+            child: const MaterialApp(home: SettingsScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Pengaturan'), findsOneWidget);
+        expect(find.text('TAMPILAN'), findsOneWidget);
+        expect(find.text('Tema'), findsOneWidget);
+        expect(find.text('Server backend'), findsNothing);
+        expect(find.text('Kunci ke server default'), findsNothing);
+        expect(find.text('Preset server'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'EventDetailSheet opened from both Riwayat and Analitik in StatefulShellRoute dismisses cleanly via X button and system back',
+      (tester) async {
+        final auth = _FakeAuthController();
+        final dashboardRepo = _MockDashboardRepo();
+        final deviceRepo = _MockDeviceRepo();
+        final eventRepo = _MockEventRepo();
+        final commandRepo = _MockCommandRepo();
+
+        final event = Event.fromJson({
+          'id': 'ev-shell-1',
+          'device_id': 'uuid-1',
+          'event_type': 'FIRE_DETECTED',
+          'severity': 'CRITICAL',
+          'status': 'OPEN',
+          'message': 'Api terdeteksi di Pos Sebangau.',
+          'created_at': '2026-11-30T08:00:00Z',
+          'device': {
+            'id': 'uuid-1',
+            'device_id': 'FFF-01',
+            'name': 'Pos Sebangau',
+            'location_name': 'Sebangau',
+            'status': 'online',
+          },
+        });
+
+        final status = DeviceStatus(
+          device: Device(
+            id: 'uuid-1',
+            deviceId: 'FFF-01',
+            name: 'Pos Sebangau',
+            locationName: 'Sebangau',
+            status: DeviceConnection.online,
+            firmwareVersion: '1.2.3',
+            latitude: -2.31,
+            longitude: 113.92,
+          ),
+          connection: DeviceConnection.online,
+          riskLevel: RiskLevel.darurat,
+        );
+
+        when(() => deviceRepo.listStatuses()).thenAnswer((_) async => [status]);
+        when(() => deviceRepo.listAllDevices()).thenAnswer(
+          (_) async => [status.device],
+        );
+        when(() => deviceRepo.listDevices()).thenAnswer(
+          (_) async => Paginated<Device>(
+            items: [status.device],
+            page: 1,
+            perPage: 20,
+            total: 1,
+          ),
+        );
+        when(() => dashboardRepo.getSummary()).thenAnswer(
+          (_) async => DashboardSummary(
+            totalDevices: 1,
+            onlineDevices: 1,
+            offlineDevices: 0,
+            activeEvents: 1,
+            activeEventsBySeverity: const {'critical': 1},
+            recentEvents: [event],
+            riskCounts: const {'darurat': 1},
+          ),
+        );
+        when(
+          () => eventRepo.listEvents(
+            severity: any(named: 'severity'),
+            status: any(named: 'status'),
+            eventType: any(named: 'eventType'),
+            deviceId: any(named: 'deviceId'),
+            from: any(named: 'from'),
+            to: any(named: 'to'),
+            page: any(named: 'page'),
+            perPage: any(named: 'perPage'),
+          ),
+        ).thenAnswer(
+          (_) async => Paginated<Event>(
+            items: [event],
+            page: 1,
+            perPage: 20,
+            total: 1,
+          ),
+        );
+        when(() => eventRepo.getEvent('ev-shell-1'))
+            .thenAnswer((_) async => event);
+        when(
+          () => eventRepo.listTimeline(
+            'ev-shell-1',
+            include: any(named: 'include'),
+            page: any(named: 'page'),
+            perPage: any(named: 'perPage'),
+          ),
+        ).thenAnswer(
+          (_) async => const Paginated<EventTimeline>(
+            items: [],
+            page: 1,
+            perPage: 20,
+            total: 0,
+          ),
+        );
+
+        final router = createRouter(auth);
+        addTearDown(router.dispose);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider<AuthController>.value(value: auth),
+              Provider<DashboardRepository>.value(value: dashboardRepo),
+              Provider<DeviceRepository>.value(value: deviceRepo),
+              Provider<EventRepository>.value(value: eventRepo),
+              Provider<CommandRepository>.value(value: commandRepo),
+              Provider<RealtimeService>.value(value: _FakeRealtimeService()),
+            ],
+            child: MaterialApp.router(routerConfig: router),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // 1. Open from Riwayat (/history) and close with X button + system back
+        router.go('/history');
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Api terdeteksi').first);
+        await tester.pumpAndSettle();
+        expect(find.text('Detail Kejadian'), findsOneWidget);
+
+        await tester.tap(find.byTooltip('Tutup detail kejadian'));
+        await tester.pumpAndSettle();
+        expect(find.text('Detail Kejadian'), findsNothing);
+        expect(find.text('Riwayat'), findsWidgets);
+
+        // Re-open from Riwayat and test Android system Back (popRoute)
+        await tester.tap(find.text('Api terdeteksi').first);
+        await tester.pumpAndSettle();
+        expect(find.text('Detail Kejadian'), findsOneWidget);
+
+        final handledHistoryBack = await router.routerDelegate.popRoute();
+        await tester.pumpAndSettle();
+        expect(handledHistoryBack, isTrue);
+        expect(find.text('Detail Kejadian'), findsNothing);
+        expect(find.text('Riwayat'), findsWidgets);
+
+        // Re-open from Riwayat and test swipe-down drag dismissal
+        await tester.tap(find.text('Api terdeteksi').first);
+        await tester.pumpAndSettle();
+        expect(find.text('Detail Kejadian'), findsOneWidget);
+        await tester.fling(
+          find.text('Detail Kejadian'),
+          const Offset(0, 500),
+          1200,
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Detail Kejadian'), findsNothing);
+
+        // 2. Open from Analitik (/analytics) and close with X button + system back
+        router.go('/analytics');
+        await tester.pumpAndSettle();
+
+        await tester.scrollUntilVisible(
+          find.text('Api terdeteksi').first,
+          250,
+          scrollable: find.byType(Scrollable).last,
+        );
+        await tester.drag(
+          find.byType(Scrollable).last,
+          const Offset(0, -160),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Api terdeteksi').first);
+        await tester.pumpAndSettle();
+        expect(find.text('Detail Kejadian'), findsOneWidget);
+
+        await tester.tap(find.byTooltip('Tutup detail kejadian'));
+        await tester.pumpAndSettle();
+        expect(find.text('Detail Kejadian'), findsNothing);
+        expect(find.text('Analitik'), findsWidgets);
+
+        await tester.tap(find.text('Api terdeteksi').first);
+        await tester.pumpAndSettle();
+        expect(find.text('Detail Kejadian'), findsOneWidget);
+
+        final handledAnalyticsBack = await router.routerDelegate.popRoute();
+        await tester.pumpAndSettle();
+        expect(handledAnalyticsBack, isTrue);
+        expect(find.text('Detail Kejadian'), findsNothing);
+        expect(find.text('Analitik'), findsWidgets);
+      },
+    );
+
+    testWidgets(
+      'StatusScreen auto-zooms camera on initialization for multi-node, single-node, and falls back safely when empty',
+      (tester) async {
+        Future<FlutterMap> pumpMapWithStatuses(
+          List<DeviceStatus> list,
+          String caseKey,
+        ) async {
+          final deviceRepo = _MockDeviceRepo();
+          final commandRepo = _MockCommandRepo();
+          when(() => deviceRepo.listStatuses()).thenAnswer((_) async => list);
+
+          await tester.pumpWidget(
+            MultiProvider(
+              key: ValueKey(caseKey),
+              providers: [
+                ChangeNotifierProvider<AuthController>.value(
+                  value: _FakeAuthController(),
+                ),
+                Provider<DeviceRepository>.value(value: deviceRepo),
+                Provider<CommandRepository>.value(value: commandRepo),
+                Provider<RealtimeService>.value(value: _FakeRealtimeService()),
+              ],
+              child: MaterialApp(home: StatusScreen(key: ValueKey(caseKey))),
+            ),
+          );
+          await tester.pumpAndSettle();
+          return tester.widget<FlutterMap>(find.byType(FlutterMap));
+        }
+
+        // Case A: Multiple located nodes -> fits bounds closer than default zoom 4.5
+        final multiMap = await pumpMapWithStatuses([
+          DeviceStatus(
+            device: Device(
+              id: 'u1',
+              deviceId: 'FFF-01',
+              name: 'Pos Sebangau',
+              locationName: 'Sebangau',
+              status: DeviceConnection.online,
+              latitude: -2.31,
+              longitude: 113.92,
+              firmwareVersion: '1.2.3',
+            ),
+            connection: DeviceConnection.online,
+            riskLevel: RiskLevel.bahaya,
+          ),
+          DeviceStatus(
+            device: Device(
+              id: 'u2',
+              deviceId: 'FFF-02',
+              name: 'Pos Katingan',
+              locationName: 'Katingan',
+              status: DeviceConnection.online,
+              latitude: -1.90,
+              longitude: 113.40,
+              firmwareVersion: '1.2.3',
+            ),
+            connection: DeviceConnection.online,
+            riskLevel: RiskLevel.normal,
+          ),
+        ], 'multi');
+        final multiCam = multiMap.mapController!.camera;
+        expect(multiCam.zoom, greaterThan(6.0));
+        expect(multiCam.center.latitude, inInclusiveRange(-2.6, -1.6));
+        expect(multiCam.center.longitude, inInclusiveRange(113.2, 114.1));
+
+        // Case B: Single located node -> centers on node with detail zoom (~12.0)
+        final singleMap = await pumpMapWithStatuses([
+          DeviceStatus(
+            device: Device(
+              id: 'u1',
+              deviceId: 'FFF-01',
+              name: 'Pos Sebangau',
+              locationName: 'Sebangau',
+              status: DeviceConnection.online,
+              latitude: -2.31,
+              longitude: 113.92,
+              firmwareVersion: '1.2.3',
+            ),
+            connection: DeviceConnection.online,
+            riskLevel: RiskLevel.normal,
+          ),
+        ], 'single');
+        final singleCam = singleMap.mapController!.camera;
+        expect(singleCam.zoom, greaterThanOrEqualTo(11.5));
+        expect(singleCam.center.latitude, closeTo(-2.31, 0.05));
+        expect(singleCam.center.longitude, closeTo(113.92, 0.05));
+
+        // Case C: No located nodes -> safe default fallback
+        final emptyMap = await pumpMapWithStatuses(const [], 'empty');
+        final emptyCam = emptyMap.mapController!.camera;
+        expect(emptyCam.zoom, closeTo(4.5, 0.01));
+        expect(emptyCam.center.latitude, closeTo(-2.5, 0.01));
+        expect(emptyCam.center.longitude, closeTo(118.0, 0.01));
       },
     );
   });

@@ -394,10 +394,10 @@ void main() {
     expect(error.message, 'Email atau kata sandi salah.');
   });
 
-  testWidgets('login screen shows demo badge, prefills credentials, clears to validate, and shows login errors', (tester) async {
+  testWidgets('login screen starts with empty inputs, hides demo/server UI, validates, and shows login errors', (tester) async {
     final auth = FakeAuthController();
     final apiClient = ApiClient(
-      baseUrl: 'http://localhost:8080',
+      baseUrl: 'https://api.example.com',
       tokenStore: SecureTokenStore(),
     );
 
@@ -421,27 +421,17 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Masuk ke pusat pemantauan'), findsOneWidget);
-    expect(find.text('DEMO VERSION · OPEN'), findsOneWidget);
-    expect(find.text('Akses Demo Terbuka (Sementara)'), findsOneWidget);
-    expect(find.text('Akun demo aktif'), findsOneWidget);
+    expect(find.text('DEMO VERSION · OPEN'), findsNothing);
+    expect(find.text('Akses Demo Terbuka (Sementara)'), findsNothing);
+    expect(find.text('Lihat kredensial'), findsNothing);
+    expect(find.text('Server'), findsNothing);
     expect(find.text('Email'), findsOneWidget);
     expect(find.text('Kata sandi'), findsOneWidget);
-    expect(find.text('Server'), findsOneWidget);
-    expect(find.text('localhost:8080'), findsOneWidget);
 
-    // Pre-filled demo credentials can be inspected via Lihat kredensial
-    await tester.tap(find.text('Lihat kredensial'));
-    await tester.pumpAndSettle();
-    expect(
-      find.text('administrator@firefreeforest.web.id'),
-      findsNWidgets(2),
-    );
-    expect(find.text('FFFH@ndal76'), findsNWidgets(2));
-
-    // Clear form via interactive chip and validate required errors
-    await tester.tap(find.text('Kosongkan form'));
-    await tester.pumpAndSettle();
-    expect(find.text('Menunggu input'), findsOneWidget);
+    final fields = tester.widgetList<TextFormField>(find.byType(TextFormField)).toList();
+    expect(fields, hasLength(2));
+    expect(fields[0].controller?.text, isEmpty);
+    expect(fields[1].controller?.text, isEmpty);
 
     await tester.ensureVisible(find.text('Masuk'));
     await tester.tap(find.text('Masuk'));
@@ -450,12 +440,8 @@ void main() {
     expect(find.text('Email wajib diisi.'), findsOneWidget);
     expect(find.text('Kata sandi wajib diisi.'), findsOneWidget);
 
-    // Re-fill via interactive chip and submit against fake auth to verify error banner
-    await tester.ensureVisible(find.text('Isi akun demo'));
-    await tester.tap(find.text('Isi akun demo'));
-    await tester.pumpAndSettle();
-    expect(find.text('Akun demo aktif'), findsOneWidget);
-
+    await tester.enterText(find.byType(TextFormField).at(0), 'operator@example.com');
+    await tester.enterText(find.byType(TextFormField).at(1), 'secret1234');
     await tester.ensureVisible(find.text('Masuk'));
     await tester.tap(find.text('Masuk'));
     await tester.pumpAndSettle();
